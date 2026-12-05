@@ -1,0 +1,104 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --brand-primary: #0f766e;
+  --brand-primary-hover: #0d5f59;
+  --brand-primary-fg: #ffffff;
+  --brand-primary-soft: rgba(15, 118, 110, 0.1);
+  --brand-ring: rgba(15, 118, 110, 0.35);
+}
+
+.dark {
+  --brand-primary-soft: rgba(20, 184, 166, 0.16);
+}
+
+@layer base {
+  body {
+    font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+.brand-bg {
+  background-color: var(--brand-primary);
+  color: var(--brand-primary-fg);
+}
+
+.brand-bg:hover:not(:disabled) {
+  background-color: var(--brand-primary-hover);
+}
+
+.brand-text {
+  color: var(--brand-primary);
+}
+
+.brand-soft-bg {
+  background-color: var(--brand-primary-soft);
+}
+
+.brand-border {
+  border-color: var(--brand-primary);
+}
+
+.brand-ring:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  @page {
+    size: auto;
+    margin: 12mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-sheet-backdrop {
+    position: static !important;
+    background: transparent !important;
+    padding: 0 !important;
+  }
+
+  .print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+}
+
