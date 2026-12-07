@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Banknote,
   Bell,
   Building2,
   CalendarClock,
   CheckCircle2,
   CreditCard,
   DollarSign,
+  Download,
+  FileSpreadsheet,
   FileText,
   Flag,
   Hammer,
@@ -14,6 +17,7 @@ import {
   MessageSquare,
   Plus,
   Printer,
+  ShieldCheck,
   Star,
   Upload,
   Wrench,
@@ -21,6 +25,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
+import { AssistantWidget } from '@/src/components/AssistantWidget';
 import { DocumentManager } from '@/src/components/DocumentManager';
 import { NotificationPreferencesPanel } from '@/src/components/NotificationPreferencesPanel';
 import {
@@ -32,14 +37,21 @@ import {
   InvoiceStatusBadge,
   LeaseStatusBadge,
   PaymentStatusBadge,
+  PayoutStatusBadge,
+  SettlementStatusBadge,
+  StatementStatusBadge,
   TicketStatusBadge,
   TicketUrgencyBadge,
   UnitStatusBadge,
   VendorJobStatusBadge,
 } from '@/src/components/StatusBadge';
 import type { ApprovalRequest, Invoice, PaymentMethod } from '@/src/domain/types';
+import { useT } from '@/src/i18n/translations';
+import { buildCsv, downloadCsv, formatCsvDecimal } from '@/src/lib/csv';
+import { todayIsoDate } from '@/src/lib/date';
 import { compressMaintenancePhoto } from '@/src/lib/imageCompression';
-import { formatMoney, fromMinorUnits, toMinorUnits } from '@/src/lib/money';
+import { formatMoney, fromMinorUnits, minorDecimals, toMinorUnits } from '@/src/lib/money';
+import { aiService } from '@/src/services/aiService';
 import { billingService } from '@/src/services/billingService';
 import {
   maintenanceService,
@@ -68,15 +80,33 @@ async function readInvoiceUpload(file: File): Promise<MaintenanceFileInput> {
 }
 
 export function PortalHomePage() {
+  const { t } = useT();
   const navigate = useNavigate();
   const currentUser = useAppStore((s) => s.currentUser);
   const currentOrganization = useAppStore((s) => s.currentOrganization);
+  const useArabicIndicDigits = useAppStore((s) => s.useArabicIndicDigits);
   const dataVersion = useAppStore((s) => s.dataVersion);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
+  const refreshOrganization = useAppStore((s) => s.refreshOrganization);
   const addToast = useAppStore((s) => s.addToast);
 
   const currency = currentOrganization?.currency ?? 'AED';
   const locale = currentOrganization?.locale ?? 'en-AE';
+
+  const handleToggleConsent = (patch: { aiPersonalization?: boolean; aiShareImages?: boolean }) => {
+    if (!currentUser) return;
+    try {
+      aiService.updateUserConsent(currentUser, patch);
+      refreshOrganization();
+      addToast({ title: 'AI privacy preferences updated', variant: 'success' });
+    } catch (err) {
+      addToast({
+        title: 'Unable to update preferences',
+        description: err instanceof Error ? err.message : undefined,
+        variant: 'error',
+      });
+    }
+  };
 
   // Tenant Billing State
   const [invoiceFilter, setInvoiceFilter] = useState<'ALL' | 'OPEN' | 'OVERDUE' | 'PAID'>('ALL');
@@ -175,6 +205,9 @@ export function PortalHomePage() {
       notifications,
       tickets,
       openTicketsCount,
+      statementOfAccount,
+      statementClosingBalanceMinor,
+      depositSettlements,
     } = tenantData;
 
     const currentUnit = currentLease ? unitMap.get(currentLease.unitId) : undefined;
@@ -667,6 +700,144 @@ export function PortalHomePage() {
           )}
         </section>
 
+        {/* Step 5: Tenant Statement of Account (AR-backed) */}
+        <section className="print-sheet bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-display font-semibold flex items-center gap-2">
+                <FileSpreadsheet className="w-4 h-4 brand-text" />
+                Statement of Account
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                Current Closing Balance:{' '}
+                <strong className="text-slate-900 dark:text-slate-100">
+                  {formatMoney(statementClosingBalanceMinor, currency, locale)}
+                </strong>
+              </p>
+            </div>
+            <div className="no-print flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const dec = minorDecimals(currency);
+                  const csv = buildCsv(
+                    ['Date', 'Type', 'Reference', 'Description', `Charge (${currency})`, `Credit (${currency})`, `Running Balance (${currency})`],
+                    statementOfAccount.map((l) => [
+                      l.date,
+                      l.type,
+                      l.reference,
+                      l.description,
+                      formatCsvDecimal(l.chargeMinor, dec),
+                      formatCsvDecimal(l.creditMinor, dec),
+                      formatCsvDecimal(l.runningBalanceMinor, dec),
+                    ])
+                  );
+                  downloadCsv(`tenant-statement-${todayIsoDate()}.csv`, csv);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <Download className="w-3.5 h-3.5" />
+                CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Print
+              </button>
+            </div>
+          </div>
+
+          {statementOfAccount.length === 0 ? (
+            <p className="text-sm text-slate-500">No posted charges or payments yet.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <th className="py-2 pr-4">Date</th>
+                    <th className="py-2 pr-4">Reference</th>
+                    <th className="py-2 pr-4">Description</th>
+                    <th className="py-2 pr-4 text-right">Charge</th>
+                    <th className="py-2 pr-4 text-right">Credit</th>
+                    <th className="py-2 text-right">Running Balance</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {statementOfAccount.map((line) => (
+                    <tr key={line.id}>
+                      <td className="py-2 pr-4 text-xs tabular-nums">{line.date}</td>
+                      <td className="py-2 pr-4 font-mono text-xs">{line.reference}</td>
+                      <td className="py-2 pr-4 text-xs">{line.description}</td>
+                      <td className="py-2 pr-4 text-right text-xs tabular-nums">
+                        {line.chargeMinor > 0 ? formatMoney(line.chargeMinor, currency, locale) : '-'}
+                      </td>
+                      <td className="py-2 pr-4 text-right text-xs tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {line.creditMinor > 0 ? formatMoney(line.creditMinor, currency, locale) : '-'}
+                      </td>
+                      <td className="py-2 text-right font-semibold text-xs tabular-nums">
+                        {formatMoney(line.runningBalanceMinor, currency, locale)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* Step 5: Security Deposit Settlement Details */}
+        {depositSettlements.length > 0 && (
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+            <h2 className="text-base font-display font-semibold flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 brand-text" />
+              Security Deposit Settlement
+            </h2>
+            <div className="space-y-3">
+              {depositSettlements.map((s) => (
+                <div
+                  key={s.id}
+                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <SettlementStatusBadge status={s.status} />
+                      <span className="text-xs font-mono text-slate-500 tabular-nums">
+                        {s.settlementDate}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
+                      <span>Held: {formatMoney(s.depositHeldMinor, currency, locale)}</span>
+                      <span>Deductions: {formatMoney(s.totalDeductionsMinor, currency, locale)}</span>
+                      <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                        Refund: {formatMoney(s.refundMinor, currency, locale)}
+                      </span>
+                    </div>
+                  </div>
+                  {s.deductions.length > 0 && (
+                    <ul className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs">
+                      {s.deductions.map((d) => (
+                        <li key={d.id} className="py-1.5 flex items-center justify-between gap-2">
+                          <span>
+                            <span className="font-mono font-semibold mr-2">{d.category}</span>
+                            {d.description}
+                          </span>
+                          <span className="tabular-nums font-medium">
+                            {formatMoney(d.amountMinor, currency, locale)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {s.notes && <p className="text-xs text-slate-500">{s.notes}</p>}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         {pastLeases.length > 0 && (
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-3">
             <h2 className="text-base font-display font-semibold">Previous Leases</h2>
@@ -708,6 +879,43 @@ export function PortalHomePage() {
 
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-3">
           <h2 className="text-base font-display font-semibold flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 brand-text" />
+            {t('portal.aiConsentTitle', 'AI Privacy & Assistant Preferences')}
+          </h2>
+          <div className="space-y-2.5 text-sm">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={currentUser.aiPersonalization ?? true}
+                onChange={(e) => handleToggleConsent({ aiPersonalization: e.target.checked })}
+                className="mt-0.5 rounded border-slate-300"
+              />
+              <span>
+                {t(
+                  'portal.aiPersonalizationLabel',
+                  'Allow personalized AI summaries & assistant responses using my tenancy/ownership context'
+                )}
+              </span>
+            </label>
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={currentUser.aiShareImages ?? true}
+                onChange={(e) => handleToggleConsent({ aiShareImages: e.target.checked })}
+                className="mt-0.5 rounded border-slate-300"
+              />
+              <span>
+                {t(
+                  'portal.aiShareImagesLabel',
+                  'Allow maintenance photos to be analyzed for automated triage'
+                )}
+              </span>
+            </label>
+          </div>
+        </section>
+
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-3">
+          <h2 className="text-base font-display font-semibold flex items-center gap-2">
             <Bell className="w-4 h-4 text-slate-500" />
             Recent Notifications
           </h2>
@@ -724,6 +932,8 @@ export function PortalHomePage() {
             </ul>
           )}
         </section>
+
+        <AssistantWidget />
 
         {/* Online Checkout Modal */}
         {payModalInvoice && (
@@ -886,9 +1096,22 @@ export function PortalHomePage() {
       pendingApprovals,
       unitTickets,
       maintenanceSpendMinor,
+      statements,
+      payouts,
+      currentPayableBalanceMinor,
+      depositsHeldForUnitsMinor,
+      cashFlow12Months,
     } = ownerData;
     const occupiedCount = ownedUnits.filter((u) => u.unit.status === 'OCCUPIED').length;
     const allOwnerDocs = [...documents, ...ownedUnits.flatMap((u) => u.documents)];
+    const maxCashFlowMinor = Math.max(
+      1,
+      ...cashFlow12Months.flatMap((m) => [
+        m.netCreditedMinor,
+        m.maintenanceDebitMinor,
+        m.payoutsMinor,
+      ])
+    );
 
     const handleApprove = (approvalId: string) => {
       try {
@@ -950,11 +1173,217 @@ export function PortalHomePage() {
             </p>
           </div>
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-            <p className="text-xs font-medium text-slate-500">Settlement Bank</p>
-            <p className="text-sm font-semibold mt-1 truncate">{owner.bankName}</p>
-            <p className="text-xs font-mono text-slate-500 truncate">{owner.ibanOrAccount}</p>
+            <p className="text-xs font-medium text-slate-500 flex items-center justify-between">
+              <span>Payable Balance (Ledger)</span>
+              <Banknote className="w-4 h-4 brand-text" />
+            </p>
+            <p
+              className={`text-2xl font-display font-bold tabular-nums mt-1 ${
+                currentPayableBalanceMinor < 0
+                  ? 'text-red-600 dark:text-red-400'
+                  : 'text-emerald-700 dark:text-emerald-400'
+              }`}
+            >
+              {formatMoney(currentPayableBalanceMinor, currency, locale)}
+            </p>
+            <p className="text-xs text-slate-500 mt-1 truncate">
+              {owner.bankName} · {owner.ibanOrAccount}
+            </p>
           </div>
         </div>
+
+        {/* Step 5: Deposits Held & 12-Month Owner Cash Flow */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+          <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-slate-500 flex items-center justify-between">
+                <span>Security Deposits Held on Your Units</span>
+                <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              </p>
+              <p className="text-2xl font-display font-bold tabular-nums mt-1.5">
+                {formatMoney(depositsHeldForUnitsMinor, currency, locale)}
+              </p>
+            </div>
+            <p className="text-xs text-slate-500">
+              Active tenant trust deposits apportioned to your ownership shares (held until move-out settlement).
+            </p>
+          </div>
+
+          <section className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-display font-semibold">12-Month Cash-Flow Overview</h2>
+              <div className="flex items-center gap-3 text-[11px] text-slate-500">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-emerald-600 dark:bg-emerald-500" />
+                  Net Rent
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-amber-500 dark:bg-amber-400" />
+                  Maint.
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-blue-600 dark:bg-blue-500" />
+                  Payouts
+                </span>
+              </div>
+            </div>
+            <div className="grid grid-cols-12 gap-1.5 items-end h-28 pt-2 border-b border-slate-100 dark:border-slate-800">
+              {cashFlow12Months.map((pt) => {
+                const netH =
+                  pt.netCreditedMinor > 0
+                    ? Math.max(8, Math.round((pt.netCreditedMinor / maxCashFlowMinor) * 100))
+                    : 0;
+                const maintH =
+                  pt.maintenanceDebitMinor > 0
+                    ? Math.max(8, Math.round((pt.maintenanceDebitMinor / maxCashFlowMinor) * 100))
+                    : 0;
+                const payH =
+                  pt.payoutsMinor > 0
+                    ? Math.max(8, Math.round((pt.payoutsMinor / maxCashFlowMinor) * 100))
+                    : 0;
+                return (
+                  <div key={pt.monthKey} className="flex flex-col items-center h-full justify-end gap-1">
+                    <div className="w-full flex items-end justify-center gap-0.5 h-20">
+                      <div
+                        className="w-1.5 rounded-t bg-emerald-600 dark:bg-emerald-500"
+                        style={{ height: `${netH}%` }}
+                        title={`${pt.monthLabel} Net Credited: ${formatMoney(pt.netCreditedMinor, currency, locale)}`}
+                      />
+                      <div
+                        className="w-1.5 rounded-t bg-amber-500 dark:bg-amber-400"
+                        style={{ height: `${maintH}%` }}
+                        title={`${pt.monthLabel} Maint.: ${formatMoney(pt.maintenanceDebitMinor, currency, locale)}`}
+                      />
+                      <div
+                        className="w-1.5 rounded-t bg-blue-600 dark:bg-blue-500"
+                        style={{ height: `${payH}%` }}
+                        title={`${pt.monthLabel} Payouts: ${formatMoney(pt.payoutsMinor, currency, locale)}`}
+                      />
+                    </div>
+                    <span className="text-[10px] text-slate-500 tabular-nums truncate w-full text-center">
+                      {pt.monthLabel}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+
+        {/* Step 5: Owner Finalized & Paid Monthly Statements */}
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+          <h2 className="text-base font-display font-semibold flex items-center gap-2">
+            <FileSpreadsheet className="w-4 h-4 brand-text" />
+            Monthly Owner Statements ({statements.length})
+          </h2>
+          {statements.length === 0 ? (
+            <p className="text-sm text-slate-500">
+              No finalized monthly statements are available yet.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-start border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <th className="py-2 pe-4">Period</th>
+                    <th className="py-2 pe-4 text-end">Opening</th>
+                    <th className="py-2 pe-4 text-end">Gross Rent</th>
+                    <th className="py-2 pe-4 text-end">Comm. + Maint.</th>
+                    <th className="py-2 pe-4 text-end">Closing Balance</th>
+                    <th className="py-2 px-4">Status</th>
+                    <th className="py-2 text-end">View / Print</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {statements.map((st) => (
+                    <tr key={st.id}>
+                      <td className="py-2.5 pe-4 font-mono text-xs font-semibold tabular-nums">
+                        <bdi dir="ltr">{st.periodMonth} (v{st.version})</bdi>
+                      </td>
+                      <td className="py-2.5 pe-4 text-end text-xs tabular-nums">
+                        {formatMoney(st.openingBalanceMinor, currency, locale, useArabicIndicDigits)}
+                      </td>
+                      <td className="py-2.5 pe-4 text-end text-xs tabular-nums">
+                        {formatMoney(st.grossRentMinor, currency, locale, useArabicIndicDigits)}
+                      </td>
+                      <td className="py-2.5 pe-4 text-end text-xs tabular-nums">
+                        {formatMoney(
+                          st.commissionMinor + st.maintenanceChargesMinor,
+                          currency,
+                          locale,
+                          useArabicIndicDigits
+                        )}
+                      </td>
+                      <td className="py-2.5 pe-4 text-end font-semibold text-xs tabular-nums">
+                        {formatMoney(st.closingBalanceMinor, currency, locale, useArabicIndicDigits)}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <StatementStatusBadge status={st.status} />
+                      </td>
+                      <td className="py-2.5 text-end">
+                        <Link
+                          to={`/statements/${st.id}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          <Printer className="w-3 h-3" />
+                          Open
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* Step 5: Owner Payouts History */}
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+          <h2 className="text-base font-display font-semibold flex items-center gap-2">
+            <Banknote className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            Payouts History ({payouts.length})
+          </h2>
+          {payouts.length === 0 ? (
+            <p className="text-sm text-slate-500">No owner payouts recorded yet.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-start border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <th className="py-2 pe-4">Reference</th>
+                    <th className="py-2 pe-4">Date</th>
+                    <th className="py-2 pe-4">Method</th>
+                    <th className="py-2 pe-4">Bank / IBAN</th>
+                    <th className="py-2 pe-4 text-end">Amount</th>
+                    <th className="py-2">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {payouts.map((po) => (
+                    <tr key={po.id}>
+                      <td className="py-2.5 pe-4 font-mono text-xs font-semibold">
+                        <bdi dir="ltr">{po.reference}</bdi>
+                      </td>
+                      <td className="py-2.5 pe-4 text-xs tabular-nums">
+                        <bdi dir="ltr">{po.paidAt ? po.paidAt.slice(0, 10) : po.scheduledDate}</bdi>
+                      </td>
+                      <td className="py-2.5 pe-4 text-xs">{po.method}</td>
+                      <td className="py-2.5 pe-4 text-xs font-mono">
+                        {po.bankName} · <bdi dir="ltr">{po.ibanOrAccount}</bdi>
+                      </td>
+                      <td className="py-2.5 pe-4 text-end font-semibold tabular-nums">
+                        {formatMoney(po.amountMinor, currency, locale, useArabicIndicDigits)}
+                      </td>
+                      <td className="py-2.5">
+                        <PayoutStatusBadge status={po.status} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
 
         {/* Owner Pending Maintenance Approvals */}
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
@@ -1233,6 +1662,27 @@ export function PortalHomePage() {
 
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-3">
           <h2 className="text-base font-display font-semibold flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 brand-text" />
+            {t('portal.aiConsentTitle', 'AI Privacy & Assistant Preferences')}
+          </h2>
+          <label className="flex items-start gap-2.5 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={currentUser.aiPersonalization ?? true}
+              onChange={(e) => handleToggleConsent({ aiPersonalization: e.target.checked })}
+              className="mt-0.5 rounded border-slate-300"
+            />
+            <span>
+              {t(
+                'portal.aiPersonalizationLabel',
+                'Allow personalized AI summaries & assistant responses using my tenancy/ownership context'
+              )}
+            </span>
+          </label>
+        </section>
+
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-3">
+          <h2 className="text-base font-display font-semibold flex items-center gap-2">
             <Bell className="w-4 h-4 text-slate-500" />
             Recent Notifications
           </h2>
@@ -1249,6 +1699,8 @@ export function PortalHomePage() {
             </ul>
           )}
         </section>
+
+        <AssistantWidget />
 
         {/* Reject Approval Modal */}
         {rejectTarget && (
@@ -1968,7 +2420,7 @@ export function PortalHomePage() {
                 const lMin = toMinorUnits(labourMajor || '0', currency);
                 const mMin = toMinorUnits(materialsMajor || '0', currency);
                 const oMin = toMinorUnits(otherMajor || '0', currency);
-                maintenanceService.completeVendorJob(currentUser, completeJobRow.job.id, {
+                const res = maintenanceService.completeVendorJob(currentUser, completeJobRow.job.id, {
                   afterPhotos,
                   costBreakdown: { labourMinor: lMin, materialsMinor: mMin, otherMinor: oMin },
                   finalCostMinor: lMin + mMin + oMin,
@@ -1977,7 +2429,16 @@ export function PortalHomePage() {
                 });
                 setCompleteJobRow(null);
                 bumpDataVersion();
-                addToast({ title: 'Work order completed!', variant: 'success' });
+                addToast(
+                  res.overrunApprovalRequired
+                    ? {
+                        title: 'Cost overrun — owner approval requested',
+                        description:
+                          'Final cost exceeds the approved overrun tolerance. Job will complete once owner approves.',
+                        variant: 'warning',
+                      }
+                    : { title: 'Work order completed!', variant: 'success' }
+                );
               } catch (err) {
                 addToast({
                   title: 'Cannot complete job',

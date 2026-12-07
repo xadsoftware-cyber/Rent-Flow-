@@ -11,6 +11,7 @@ export const PERMISSION_MATRIX: Record<Role, RolePermissionRule> = {
   SUPER_ADMIN: {
     platform_organizations: ['view', 'create', 'update', 'manage_orgs'],
     organization: ['view'],
+    ai_settings: ['view', 'manage_settings'],
   },
   AGENCY_ADMIN: {
     dashboard: ['view'],
@@ -39,6 +40,18 @@ export const PERMISSION_MATRIX: Record<Role, RolePermissionRule> = {
     vendor_job: ['view', 'create', 'update'],
     recurring_task: ['view', 'create', 'update', 'delete'],
     maintenance_report: ['view', 'export'],
+    statement: ['view', 'create', 'update', 'export'],
+    payout: ['view', 'create', 'update', 'export'],
+    accounting_period: ['view', 'create', 'update'],
+    deposit_settlement: ['view', 'create', 'update'],
+    report: ['view', 'export'],
+    integrity_check: ['view', 'create', 'update'],
+    data_export: ['view', 'create', 'export'],
+    accounting_export: ['view', 'export'],
+    ai_settings: ['view', 'manage_settings', 'update'],
+    collection_agent: ['view', 'create', 'update', 'approve'],
+    insight: ['view', 'update'],
+    lease_extraction: ['view', 'create', 'update'],
   },
   BUILDING_MANAGER: {
     dashboard: ['view'],
@@ -60,12 +73,20 @@ export const PERMISSION_MATRIX: Record<Role, RolePermissionRule> = {
     vendor_job: ['view', 'create', 'update'],
     recurring_task: ['view', 'create', 'update', 'delete'],
     maintenance_report: ['view', 'export'],
+    deposit_settlement: ['view', 'create', 'update'],
+    report: ['view', 'export'],
+    ai_settings: ['view'],
+    collection_agent: ['view', 'create', 'update', 'approve'],
+    insight: ['view', 'update'],
+    lease_extraction: ['view', 'create', 'update'],
   },
   OWNER: {
     portal: ['view'],
+    ai_assistant: ['view', 'create'],
   },
   TENANT: {
     portal: ['view'],
+    ai_assistant: ['view', 'create'],
   },
   VENDOR: {
     portal: ['view'],
@@ -101,7 +122,8 @@ export function can(
       resource === 'maintenance_ticket' ||
       resource === 'approval_request' ||
       resource === 'vendor_job' ||
-      resource === 'recurring_task')
+      resource === 'recurring_task' ||
+      resource === 'deposit_settlement')
   ) {
     return user.assignedBuildingIds.includes(targetBuildingId);
   }

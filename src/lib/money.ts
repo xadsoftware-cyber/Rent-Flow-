@@ -35,15 +35,23 @@ export function fromMinorUnits(minorAmount: number, currency: CurrencyCode): num
   return minorAmount / factor;
 }
 
+export function minorDecimals(currency: CurrencyCode): number {
+  return CURRENCIES[currency]?.minorDecimals ?? 2;
+}
+
 export function formatMoney(
   minorAmount: number,
   currency: CurrencyCode,
-  locale = 'en-AE'
+  locale = 'en-AE',
+  useArabicIndic = false
 ): string {
   const decimals = CURRENCIES[currency]?.minorDecimals ?? 2;
   const major = fromMinorUnits(minorAmount, currency);
+  const resolvedLocale = useArabicIndic
+    ? 'ar-AE-u-nu-arab'
+    : locale;
   try {
-    return new Intl.NumberFormat(locale, {
+    return new Intl.NumberFormat(resolvedLocale, {
       style: 'currency',
       currency,
       minimumFractionDigits: major % 1 === 0 ? 0 : decimals,
@@ -53,3 +61,5 @@ export function formatMoney(
     return `${CURRENCIES[currency]?.symbol ?? currency} ${major.toLocaleString('en-US')}`;
   }
 }
+
+export const formatMoneyMinor = formatMoney;

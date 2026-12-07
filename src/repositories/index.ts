@@ -3,15 +3,18 @@
  * To migrate to Supabase/Postgres, swap the concrete classes instantiated here.
  */
 import type {
+  IAccountingPeriodRepository,
   IApprovalRequestRepository,
   IAuditLogRepository,
   IBuildingRepository,
   IChequeRepository,
   ICustomFieldRepository,
+  IDepositSettlementRepository,
   IDocumentRepository,
   IDomainEventRepository,
   IFloorRepository,
   IGatewaySessionRepository,
+  IIntegrityCheckRepository,
   IInviteRepository,
   IInvoiceRepository,
   ILeaseRepository,
@@ -20,10 +23,13 @@ import type {
   INotificationPreferenceRepository,
   INotificationRepository,
   IOrganizationRepository,
+  IOwnerAdjustmentRepository,
   IOwnerRepository,
   IOwnershipRepository,
+  IOwnerStatementRepository,
   IPasswordResetRepository,
   IPaymentRepository,
+  IPayoutRepository,
   IProcessedWebhookRepository,
   IReceiptRepository,
   IRecurringTaskRepository,
@@ -35,29 +41,51 @@ import type {
   IUserRepository,
   IVendorJobRepository,
   IVendorRepository,
+  IAiSettingsRepository,
+  IAiCallLogRepository,
+  IAiFeedbackRepository,
+  IExtractionJobRepository,
+  IMessageDraftRepository,
+  IMessageLogRepository,
+  IAssistantConversationRepository,
+  IInsightRepository,
 } from './interfaces';
 import {
+  LocalAccountingPeriodRepository,
+  LocalAiCallLogRepository,
+  LocalAiFeedbackRepository,
+  LocalAiSettingsRepository,
   LocalApprovalRequestRepository,
+  LocalAssistantConversationRepository,
   LocalAuditLogRepository,
   LocalBuildingRepository,
   LocalChequeRepository,
   LocalCustomFieldRepository,
+  LocalDepositSettlementRepository,
   LocalDocumentRepository,
   LocalDomainEventRepository,
+  LocalExtractionJobRepository,
   LocalFloorRepository,
   LocalGatewaySessionRepository,
+  LocalInsightRepository,
+  LocalIntegrityCheckRepository,
   LocalInviteRepository,
   LocalInvoiceRepository,
   LocalLeaseRepository,
   LocalLedgerRepository,
   LocalMaintenanceTicketRepository,
+  LocalMessageDraftRepository,
+  LocalMessageLogRepository,
   LocalNotificationPreferenceRepository,
   LocalNotificationRepository,
   LocalOrganizationRepository,
+  LocalOwnerAdjustmentRepository,
   LocalOwnerRepository,
   LocalOwnershipRepository,
+  LocalOwnerStatementRepository,
   LocalPasswordResetRepository,
   LocalPaymentRepository,
+  LocalPayoutRepository,
   LocalProcessedWebhookRepository,
   LocalReceiptRepository,
   LocalRecurringTaskRepository,
@@ -117,3 +145,30 @@ export const approvalRequestRepository: IApprovalRequestRepository =
 export const vendorJobRepository: IVendorJobRepository = new LocalVendorJobRepository();
 export const recurringTaskRepository: IRecurringTaskRepository =
   new LocalRecurringTaskRepository();
+
+// Step 5 Singletons
+export const accountingPeriodRepository: IAccountingPeriodRepository =
+  new LocalAccountingPeriodRepository();
+export const ownerStatementRepository: IOwnerStatementRepository =
+  new LocalOwnerStatementRepository();
+export const ownerAdjustmentRepository: IOwnerAdjustmentRepository =
+  new LocalOwnerAdjustmentRepository();
+export const payoutRepository: IPayoutRepository = new LocalPayoutRepository();
+export const depositSettlementRepository: IDepositSettlementRepository =
+  new LocalDepositSettlementRepository();
+export const integrityCheckRepository: IIntegrityCheckRepository =
+  new LocalIntegrityCheckRepository();
+
+// Step 6 Singletons
+export const aiSettingsRepository: IAiSettingsRepository = new LocalAiSettingsRepository();
+export const aiCallLogRepository: IAiCallLogRepository = new LocalAiCallLogRepository();
+export const aiFeedbackRepository: IAiFeedbackRepository = new LocalAiFeedbackRepository();
+export const extractionJobRepository: IExtractionJobRepository =
+  new LocalExtractionJobRepository();
+export const messageDraftRepository: IMessageDraftRepository =
+  new LocalMessageDraftRepository();
+export const messageLogRepository: IMessageLogRepository = new LocalMessageLogRepository();
+export const assistantConversationRepository: IAssistantConversationRepository =
+  new LocalAssistantConversationRepository();
+export const insightRepository: IInsightRepository = new LocalInsightRepository();
+

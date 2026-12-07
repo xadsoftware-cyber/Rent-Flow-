@@ -4,30 +4,45 @@
  * active organization ID, preventing cross-organization access by route or ID guess.
  */
 import type {
+  AccountingPeriod,
+  AiCallLog,
+  AiFeedback,
+  AiSettings,
   ApprovalRequest,
+  AssistantConversation,
+  AssistantMessage,
   AuditLog,
   Building,
   Cheque,
   CustomFieldDefinition,
   CustomFieldEntity,
+  DepositSettlement,
   Document,
   DocumentEntityType,
   DomainEvent,
+  ExtractionJob,
   Floor,
   GatewaySession,
+  Insight,
+  IntegrityCheckRun,
   Invite,
   Invoice,
   Lease,
   LedgerEntry,
   MaintenanceTicket,
+  MessageDraft,
+  MessageLog,
   Notification,
   NotificationPreference,
   NotificationProfileType,
   Organization,
+  OwnerAdjustment,
   OwnerProfile,
   Ownership,
+  OwnerStatement,
   PasswordResetToken,
   Payment,
+  Payout,
   ProcessedWebhook,
   Receipt,
   RecurringTask,
@@ -43,27 +58,41 @@ import type {
 } from '@/src/domain/types';
 import { TenantIsolationError } from '@/src/lib/errors';
 import type {
+  IAccountingPeriodRepository,
+  IAiCallLogRepository,
+  IAiFeedbackRepository,
+  IAiSettingsRepository,
   IApprovalRequestRepository,
+  IAssistantConversationRepository,
   IAuditLogRepository,
   IBuildingRepository,
   IChequeRepository,
   ICustomFieldRepository,
+  IDepositSettlementRepository,
   IDocumentRepository,
   IDomainEventRepository,
+  IExtractionJobRepository,
   IFloorRepository,
   IGatewaySessionRepository,
+  IInsightRepository,
+  IIntegrityCheckRepository,
   IInviteRepository,
   IInvoiceRepository,
   ILeaseRepository,
   ILedgerRepository,
   IMaintenanceTicketRepository,
+  IMessageDraftRepository,
+  IMessageLogRepository,
   INotificationPreferenceRepository,
   INotificationRepository,
   IOrganizationRepository,
+  IOwnerAdjustmentRepository,
   IOwnerRepository,
   IOwnershipRepository,
+  IOwnerStatementRepository,
   IPasswordResetRepository,
   IPaymentRepository,
+  IPayoutRepository,
   IProcessedWebhookRepository,
   IReceiptRepository,
   IRecurringTaskRepository,
@@ -1619,3 +1648,612 @@ export class LocalRecurringTaskRepository implements IRecurringTaskRepository {
     writeDatabase(db);
   }
 }
+
+// =====================================
+// STEP 5 REPOSITORY IMPLEMENTATIONS
+// =====================================
+
+export class LocalAccountingPeriodRepository implements IAccountingPeriodRepository {
+  findAll(organizationId?: string): AccountingPeriod[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().accountingPeriods ?? [])
+      .filter((p) => p.organizationId === orgId)
+      .sort((a, b) => b.periodMonth.localeCompare(a.periodMonth));
+  }
+
+  findByMonth(periodMonth: string, organizationId?: string): AccountingPeriod | null {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (
+      (getDb().accountingPeriods ?? []).find(
+        (p) => p.organizationId === orgId && p.periodMonth === periodMonth
+      ) ?? null
+    );
+  }
+
+  findById(id: string, organizationId?: string): AccountingPeriod | null {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (
+      (getDb().accountingPeriods ?? []).find(
+        (p) => p.id === id && p.organizationId === orgId
+      ) ?? null
+    );
+  }
+
+  upsert(period: AccountingPeriod, organizationId?: string): AccountingPeriod {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.accountingPeriods) db.accountingPeriods = [];
+    const scoped: AccountingPeriod = { ...period, organizationId: orgId };
+    const idx = db.accountingPeriods.findIndex(
+      (p) => p.organizationId === orgId && p.periodMonth === period.periodMonth
+    );
+    if (idx === -1) {
+      db.accountingPeriods.push(scoped);
+    } else {
+      db.accountingPeriods[idx] = scoped;
+    }
+    writeDatabase(db);
+    return scoped;
+  }
+}
+
+export class LocalOwnerStatementRepository implements IOwnerStatementRepository {
+  findAll(organizationId?: string): OwnerStatement[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().ownerStatements ?? [])
+      .filter((s) => s.organizationId === orgId)
+      .sort((a, b) => {
+        const monthDiff = b.periodMonth.localeCompare(a.periodMonth);
+        if (monthDiff !== 0) return monthDiff;
+        return b.version - a.version;
+      });
+  }
+
+  findById(id: string, organizationId?: string): OwnerStatement | null {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (
+      (getDb().ownerStatements ?? []).find(
+        (s) => s.id === id && s.organizationId === orgId
+      ) ?? null
+    );
+  }
+
+  findByOwner(ownerId: string, organizationId?: string): OwnerStatement[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return this.findAll(orgId).filter((s) => s.ownerId === ownerId);
+  }
+
+  findByMonth(periodMonth: string, organizationId?: string): OwnerStatement[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return this.findAll(orgId).filter((s) => s.periodMonth === periodMonth);
+  }
+
+  create(statement: OwnerStatement, organizationId?: string): OwnerStatement {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.ownerStatements) db.ownerStatements = [];
+    const scoped: OwnerStatement = { ...statement, organizationId: orgId };
+    db.ownerStatements.push(scoped);
+    writeDatabase(db);
+    return scoped;
+  }
+
+  update(
+    id: string,
+    patch: Partial<OwnerStatement>,
+    organizationId?: string
+  ): OwnerStatement {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.ownerStatements) db.ownerStatements = [];
+    const idx = db.ownerStatements.findIndex(
+      (s) => s.id === id && s.organizationId === orgId
+    );
+    if (idx === -1) {
+      throw new TenantIsolationError('Owner statement not found in active organization.');
+    }
+    const updated: OwnerStatement = {
+      ...db.ownerStatements[idx],
+      ...patch,
+      id,
+      organizationId: orgId,
+    };
+    db.ownerStatements[idx] = updated;
+    writeDatabase(db);
+    return updated;
+  }
+}
+
+export class LocalOwnerAdjustmentRepository implements IOwnerAdjustmentRepository {
+  findAll(organizationId?: string): OwnerAdjustment[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().ownerAdjustments ?? [])
+      .filter((a) => a.organizationId === orgId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  findByOwner(ownerId: string, organizationId?: string): OwnerAdjustment[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return this.findAll(orgId).filter((a) => a.ownerId === ownerId);
+  }
+
+  findById(id: string, organizationId?: string): OwnerAdjustment | null {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (
+      (getDb().ownerAdjustments ?? []).find(
+        (a) => a.id === id && a.organizationId === orgId
+      ) ?? null
+    );
+  }
+
+  create(adjustment: OwnerAdjustment, organizationId?: string): OwnerAdjustment {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.ownerAdjustments) db.ownerAdjustments = [];
+    const scoped: OwnerAdjustment = { ...adjustment, organizationId: orgId };
+    db.ownerAdjustments.push(scoped);
+    writeDatabase(db);
+    return scoped;
+  }
+}
+
+export class LocalPayoutRepository implements IPayoutRepository {
+  findAll(organizationId?: string): Payout[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().payouts ?? [])
+      .filter((p) => p.organizationId === orgId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  findByOwner(ownerId: string, organizationId?: string): Payout[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return this.findAll(orgId).filter((p) => p.ownerId === ownerId);
+  }
+
+  findById(id: string, organizationId?: string): Payout | null {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (
+      (getDb().payouts ?? []).find((p) => p.id === id && p.organizationId === orgId) ??
+      null
+    );
+  }
+
+  create(payout: Payout, organizationId?: string): Payout {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.payouts) db.payouts = [];
+    const scoped: Payout = { ...payout, organizationId: orgId };
+    db.payouts.push(scoped);
+    writeDatabase(db);
+    return scoped;
+  }
+
+  update(id: string, patch: Partial<Payout>, organizationId?: string): Payout {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.payouts) db.payouts = [];
+    const idx = db.payouts.findIndex((p) => p.id === id && p.organizationId === orgId);
+    if (idx === -1) {
+      throw new TenantIsolationError('Payout not found in active organization.');
+    }
+    const updated: Payout = {
+      ...db.payouts[idx],
+      ...patch,
+      id,
+      organizationId: orgId,
+    };
+    db.payouts[idx] = updated;
+    writeDatabase(db);
+    return updated;
+  }
+}
+
+export class LocalDepositSettlementRepository implements IDepositSettlementRepository {
+  findAll(organizationId?: string): DepositSettlement[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().depositSettlements ?? [])
+      .filter((s) => s.organizationId === orgId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  findById(id: string, organizationId?: string): DepositSettlement | null {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (
+      (getDb().depositSettlements ?? []).find(
+        (s) => s.id === id && s.organizationId === orgId
+      ) ?? null
+    );
+  }
+
+  findByLease(leaseId: string, organizationId?: string): DepositSettlement[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return this.findAll(orgId).filter((s) => s.leaseId === leaseId);
+  }
+
+  create(settlement: DepositSettlement, organizationId?: string): DepositSettlement {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.depositSettlements) db.depositSettlements = [];
+    const scoped: DepositSettlement = { ...settlement, organizationId: orgId };
+    db.depositSettlements.push(scoped);
+    writeDatabase(db);
+    return scoped;
+  }
+
+  update(
+    id: string,
+    patch: Partial<DepositSettlement>,
+    organizationId?: string
+  ): DepositSettlement {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.depositSettlements) db.depositSettlements = [];
+    const idx = db.depositSettlements.findIndex(
+      (s) => s.id === id && s.organizationId === orgId
+    );
+    if (idx === -1) {
+      throw new TenantIsolationError('Deposit settlement not found in active organization.');
+    }
+    const updated: DepositSettlement = {
+      ...db.depositSettlements[idx],
+      ...patch,
+      id,
+      organizationId: orgId,
+    };
+    db.depositSettlements[idx] = updated;
+    writeDatabase(db);
+    return updated;
+  }
+}
+
+export class LocalIntegrityCheckRepository implements IIntegrityCheckRepository {
+  findAll(organizationId?: string): IntegrityCheckRun[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().integrityCheckRuns ?? [])
+      .filter((r) => r.organizationId === orgId)
+      .sort((a, b) => new Date(b.runAt).getTime() - new Date(a.runAt).getTime());
+  }
+
+  findLatest(organizationId?: string): IntegrityCheckRun | null {
+    return this.findAll(organizationId)[0] ?? null;
+  }
+
+  create(run: IntegrityCheckRun, organizationId?: string): IntegrityCheckRun {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.integrityCheckRuns) db.integrityCheckRuns = [];
+    const scoped: IntegrityCheckRun = { ...run, organizationId: orgId };
+    db.integrityCheckRuns.push(scoped);
+    writeDatabase(db);
+    return scoped;
+  }
+}
+
+// =====================================
+// STEP 6 REPOSITORY IMPLEMENTATIONS
+// =====================================
+
+export class LocalAiSettingsRepository implements IAiSettingsRepository {
+  findByOrg(organizationId?: string): AiSettings | null {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().aiSettings ?? []).find((s) => s.organizationId === orgId) ?? null;
+  }
+
+  upsert(settings: AiSettings, organizationId?: string): AiSettings {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.aiSettings) db.aiSettings = [];
+    const scoped: AiSettings = { ...settings, organizationId: orgId };
+    const idx = db.aiSettings.findIndex((s) => s.organizationId === orgId);
+    if (idx === -1) {
+      db.aiSettings.push(scoped);
+    } else {
+      db.aiSettings[idx] = scoped;
+    }
+    writeDatabase(db);
+    return scoped;
+  }
+}
+
+export class LocalAiCallLogRepository implements IAiCallLogRepository {
+  findAll(organizationId?: string): AiCallLog[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().aiCallLogs ?? [])
+      .filter((l) => l.organizationId === orgId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  create(log: AiCallLog, organizationId?: string): AiCallLog {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.aiCallLogs) db.aiCallLogs = [];
+    const scoped: AiCallLog = { ...log, organizationId: orgId };
+    db.aiCallLogs.push(scoped);
+    writeDatabase(db);
+    return scoped;
+  }
+}
+
+export class LocalAiFeedbackRepository implements IAiFeedbackRepository {
+  findAll(organizationId?: string): AiFeedback[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().aiFeedbacks ?? [])
+      .filter((f) => f.organizationId === orgId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  create(feedback: AiFeedback, organizationId?: string): AiFeedback {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.aiFeedbacks) db.aiFeedbacks = [];
+    const scoped: AiFeedback = { ...feedback, organizationId: orgId };
+    db.aiFeedbacks.push(scoped);
+    writeDatabase(db);
+    return scoped;
+  }
+}
+
+export class LocalExtractionJobRepository implements IExtractionJobRepository {
+  findAll(organizationId?: string): ExtractionJob[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().extractionJobs ?? [])
+      .filter((j) => j.organizationId === orgId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  findById(id: string, organizationId?: string): ExtractionJob | null {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (
+      (getDb().extractionJobs ?? []).find((j) => j.id === id && j.organizationId === orgId) ??
+      null
+    );
+  }
+
+  create(job: ExtractionJob, organizationId?: string): ExtractionJob {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.extractionJobs) db.extractionJobs = [];
+    const scoped: ExtractionJob = { ...job, organizationId: orgId };
+    db.extractionJobs.push(scoped);
+    writeDatabase(db);
+    return scoped;
+  }
+
+  update(id: string, patch: Partial<ExtractionJob>, organizationId?: string): ExtractionJob {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.extractionJobs) db.extractionJobs = [];
+    const idx = db.extractionJobs.findIndex((j) => j.id === id && j.organizationId === orgId);
+    if (idx === -1) {
+      throw new TenantIsolationError('Extraction job not found in active organization.');
+    }
+    const updated: ExtractionJob = {
+      ...db.extractionJobs[idx],
+      ...patch,
+      id,
+      organizationId: orgId,
+    };
+    db.extractionJobs[idx] = updated;
+    writeDatabase(db);
+    return updated;
+  }
+
+  delete(id: string, organizationId?: string): void {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.extractionJobs) db.extractionJobs = [];
+    const idx = db.extractionJobs.findIndex((j) => j.id === id && j.organizationId === orgId);
+    if (idx === -1) {
+      throw new TenantIsolationError('Extraction job not found in active organization.');
+    }
+    db.extractionJobs.splice(idx, 1);
+    writeDatabase(db);
+  }
+}
+
+export class LocalMessageDraftRepository implements IMessageDraftRepository {
+  findAll(organizationId?: string): MessageDraft[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().messageDrafts ?? [])
+      .filter((d) => d.organizationId === orgId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  findById(id: string, organizationId?: string): MessageDraft | null {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (
+      (getDb().messageDrafts ?? []).find((d) => d.id === id && d.organizationId === orgId) ??
+      null
+    );
+  }
+
+  findByIdempotencyKey(key: string, organizationId?: string): MessageDraft | null {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (
+      (getDb().messageDrafts ?? []).find(
+        (d) => d.organizationId === orgId && d.idempotencyKey === key
+      ) ?? null
+    );
+  }
+
+  create(draft: MessageDraft, organizationId?: string): MessageDraft {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.messageDrafts) db.messageDrafts = [];
+    const scoped: MessageDraft = { ...draft, organizationId: orgId };
+    db.messageDrafts.push(scoped);
+    writeDatabase(db);
+    return scoped;
+  }
+
+  update(id: string, patch: Partial<MessageDraft>, organizationId?: string): MessageDraft {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.messageDrafts) db.messageDrafts = [];
+    const idx = db.messageDrafts.findIndex((d) => d.id === id && d.organizationId === orgId);
+    if (idx === -1) {
+      throw new TenantIsolationError('Message draft not found in active organization.');
+    }
+    const updated: MessageDraft = {
+      ...db.messageDrafts[idx],
+      ...patch,
+      id,
+      organizationId: orgId,
+    };
+    db.messageDrafts[idx] = updated;
+    writeDatabase(db);
+    return updated;
+  }
+}
+
+export class LocalMessageLogRepository implements IMessageLogRepository {
+  findAll(organizationId?: string): MessageLog[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().messageLogs ?? [])
+      .filter((m) => m.organizationId === orgId)
+      .sort((a, b) => new Date(b.queuedAt).getTime() - new Date(a.queuedAt).getTime());
+  }
+
+  findByIdempotencyKey(key: string, organizationId?: string): MessageLog | null {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (
+      (getDb().messageLogs ?? []).find(
+        (m) => m.organizationId === orgId && m.idempotencyKey === key
+      ) ?? null
+    );
+  }
+
+  create(entry: MessageLog, organizationId?: string): MessageLog {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.messageLogs) db.messageLogs = [];
+    const scoped: MessageLog = { ...entry, organizationId: orgId };
+    db.messageLogs.push(scoped);
+    writeDatabase(db);
+    return scoped;
+  }
+}
+
+export class LocalAssistantConversationRepository implements IAssistantConversationRepository {
+  findAllForUser(userId: string, organizationId?: string): AssistantConversation[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().assistantConversations ?? [])
+      .filter((c) => c.organizationId === orgId && c.userId === userId)
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  }
+
+  findAll(organizationId?: string): AssistantConversation[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().assistantConversations ?? [])
+      .filter((c) => c.organizationId === orgId)
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  }
+
+  findById(id: string, organizationId?: string): AssistantConversation | null {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (
+      (getDb().assistantConversations ?? []).find(
+        (c) => c.id === id && c.organizationId === orgId
+      ) ?? null
+    );
+  }
+
+  upsert(conv: AssistantConversation, organizationId?: string): AssistantConversation {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.assistantConversations) db.assistantConversations = [];
+    const scoped: AssistantConversation = { ...conv, organizationId: orgId };
+    const idx = db.assistantConversations.findIndex(
+      (c) => c.id === conv.id && c.organizationId === orgId
+    );
+    if (idx === -1) {
+      db.assistantConversations.push(scoped);
+    } else {
+      db.assistantConversations[idx] = scoped;
+    }
+    writeDatabase(db);
+    return scoped;
+  }
+
+  deleteConversation(id: string, organizationId?: string): void {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.assistantConversations) db.assistantConversations = [];
+    if (!db.assistantMessages) db.assistantMessages = [];
+    db.assistantConversations = db.assistantConversations.filter(
+      (c) => !(c.id === id && c.organizationId === orgId)
+    );
+    db.assistantMessages = db.assistantMessages.filter(
+      (m) => !(m.conversationId === id && m.organizationId === orgId)
+    );
+    writeDatabase(db);
+  }
+
+  findMessages(conversationId: string, organizationId?: string): AssistantMessage[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().assistantMessages ?? [])
+      .filter((m) => m.organizationId === orgId && m.conversationId === conversationId)
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  }
+
+  appendMessage(msg: AssistantMessage, organizationId?: string): AssistantMessage {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.assistantMessages) db.assistantMessages = [];
+    const scoped: AssistantMessage = { ...msg, organizationId: orgId };
+    db.assistantMessages.push(scoped);
+    writeDatabase(db);
+    return scoped;
+  }
+}
+
+export class LocalInsightRepository implements IInsightRepository {
+  findAll(organizationId?: string): Insight[] {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (getDb().insights ?? [])
+      .filter((i) => i.organizationId === orgId)
+      .sort((a, b) => new Date(b.detectedAt).getTime() - new Date(a.detectedAt).getTime());
+  }
+
+  findById(id: string, organizationId?: string): Insight | null {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (
+      (getDb().insights ?? []).find((i) => i.id === id && i.organizationId === orgId) ?? null
+    );
+  }
+
+  findByDedupeKey(dedupeKey: string, organizationId?: string): Insight | null {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    return (
+      (getDb().insights ?? []).find(
+        (i) => i.organizationId === orgId && i.dedupeKey === dedupeKey
+      ) ?? null
+    );
+  }
+
+  create(insight: Insight, organizationId?: string): Insight {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.insights) db.insights = [];
+    const scoped: Insight = { ...insight, organizationId: orgId };
+    db.insights.push(scoped);
+    writeDatabase(db);
+    return scoped;
+  }
+
+  update(id: string, patch: Partial<Insight>, organizationId?: string): Insight {
+    const orgId = resolveScopedOrganizationId(organizationId);
+    const db = getDb();
+    if (!db.insights) db.insights = [];
+    const idx = db.insights.findIndex((i) => i.id === id && i.organizationId === orgId);
+    if (idx === -1) {
+      throw new TenantIsolationError('Insight not found in active organization.');
+    }
+    const updated: Insight = { ...db.insights[idx], ...patch, id, organizationId: orgId };
+    db.insights[idx] = updated;
+    writeDatabase(db);
+    return updated;
+  }
+}
+
+

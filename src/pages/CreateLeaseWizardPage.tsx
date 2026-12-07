@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, FileCheck2 } from 'lucide-react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { LeaseFrequency } from '@/src/domain/types';
 import { addDaysIso, addMonthsIso, todayIsoDate } from '@/src/lib/date';
 import { generateLeaseInvoiceSchedule } from '@/src/lib/invoiceSchedule';
@@ -18,9 +18,23 @@ const STEPS = [
   { id: 4, label: 'Schedule Preview' },
 ] as const;
 
+interface ExtractedPrefillState {
+  unitId?: string;
+  tenantId?: string;
+  startDate?: string;
+  endDate?: string;
+  rentMajor?: string;
+  depositMajor?: string;
+  fileName?: string;
+}
+
 export function CreateLeaseWizardPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const routerLocation = useLocation();
+  const extractedPrefill = (
+    routerLocation.state as { extractedPrefill?: ExtractedPrefillState } | null
+  )?.extractedPrefill;
 
   const currentUser = useAppStore((s) => s.currentUser);
   const currentOrganization = useAppStore((s) => s.currentOrganization);
@@ -53,12 +67,14 @@ export function CreateLeaseWizardPage() {
     return peopleService.listTenants(currentUser).filter((t) => t.status === 'ACTIVE');
   }, [currentUser, dataVersion]);
 
-  const initialUnitId = searchParams.get('unitId') ?? units[0]?.id ?? '';
+  const initialUnitId = extractedPrefill?.unitId || searchParams.get('unitId') || units[0]?.id || '';
   const initialUnit = units.find((u) => u.id === initialUnitId) ?? units[0];
-  const initialTenantId = searchParams.get('tenantId') ?? activeTenants[0]?.id ?? '';
+  const initialTenantId =
+    extractedPrefill?.tenantId || searchParams.get('tenantId') || activeTenants[0]?.id || '';
 
-  const defaultStart = todayIsoDate();
-  const defaultEnd = addDaysIso(addMonthsIso(defaultStart, 12), -1);
+  const defaultStart = extractedPrefill?.startDate || todayIsoDate();
+  const defaultEnd =
+    extractedPrefill?.endDate || addDaysIso(addMonthsIso(defaultStart, 12), -1);
 
   const [step, setStep] = useState(1);
   const [unitId, setUnitId] = useState(initialUnit?.id ?? '');
@@ -67,15 +83,19 @@ export function CreateLeaseWizardPage() {
   const [endDate, setEndDate] = useState(defaultEnd);
   const [frequency, setFrequency] = useState<LeaseFrequency>('MONTHLY');
   const [rentMajor, setRentMajor] = useState(
-    initialUnit ? String(fromMinorUnits(initialUnit.baseRentMinor, currency)) : '6500'
+    extractedPrefill?.rentMajor ||
+      (initialUnit ? String(fromMinorUnits(initialUnit.baseRentMinor, currency)) : '6500')
   );
   const [dueDay, setDueDay] = useState('1');
   const [depositMajor, setDepositMajor] = useState(
-    initialUnit ? String(fromMinorUnits(initialUnit.baseRentMinor, currency)) : '6500'
+    extractedPrefill?.depositMajor ||
+      (initialUnit ? String(fromMinorUnits(initialUnit.baseRentMinor, currency)) : '6500')
   );
   const [gracePeriodDays, setGracePeriodDays] = useState('5');
   const [autoRenew, setAutoRenew] = useState(false);
-  const [notes, setNotes] = useState('');
+  const [notes, setNotes] = useState(
+    extractedPrefill?.fileName ? `Imported from ${extractedPrefill.fileName}` : ''
+  );
 
   const selectedUnit = units.find((u) => u.id === unitId);
   const selectedTenant = activeTenants.find((t) => t.id === tenantId);

@@ -1,10 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { Palette, Trash2, Upload, Wrench } from 'lucide-react';
+import { Landmark, Palette, Trash2, Upload, Wrench } from 'lucide-react';
 import { compressImageToDataUrl } from '@/src/lib/imageCompression';
+import { getOrgFinancialSettings } from '@/src/lib/financialSettings';
 import { getOrgMaintenanceSettings } from '@/src/lib/maintenanceSettings';
-import { CURRENCY_LIST } from '@/src/lib/money';
+import { CURRENCY_LIST, fromMinorUnits, toMinorUnits } from '@/src/lib/money';
 import { applyBrandColor, BRAND_PRESET_COLORS } from '@/src/lib/theme';
-import type { CurrencyCode, MaintenanceSettings, TicketUrgency } from '@/src/domain/types';
+import type {
+  CurrencyCode,
+  FinancialSettings,
+  LanguageCode,
+  MaintenanceSettings,
+  TicketUrgency,
+} from '@/src/domain/types';
+import { useT } from '@/src/i18n/translations';
 import { organizationService } from '@/src/services/organizationService';
 import { useAppStore } from '@/src/store/useAppStore';
 
@@ -16,17 +24,32 @@ export function OrganizationSettingsPage() {
   const refreshOrganization = useAppStore((s) => s.refreshOrganization);
   const addToast = useAppStore((s) => s.addToast);
 
+  const { t } = useT();
   const [name, setName] = useState(currentOrganization?.name ?? '');
   const [logo, setLogo] = useState(currentOrganization?.logo ?? '');
   const [brandColor, setBrandColor] = useState(currentOrganization?.brandColor ?? '#0f766e');
   const [currency, setCurrency] = useState<CurrencyCode>(currentOrganization?.currency ?? 'AED');
   const [locale, setLocale] = useState(currentOrganization?.locale ?? 'en-AE');
+  const [defaultLanguage, setDefaultLanguage] = useState<LanguageCode>(
+    currentOrganization?.defaultLanguage ?? 'en'
+  );
 
   const [maintSettings, setMaintSettings] = useState<MaintenanceSettings>(() =>
     getOrgMaintenanceSettings(currentOrganization)
   );
   const [keywordsText, setKeywordsText] = useState(() =>
     getOrgMaintenanceSettings(currentOrganization).emergencyKeywords.join(', ')
+  );
+  const [finSettings, setFinSettings] = useState<FinancialSettings>(() =>
+    getOrgFinancialSettings(currentOrganization)
+  );
+  const [minPayoutMajor, setMinPayoutMajor] = useState(() =>
+    String(
+      fromMinorUnits(
+        getOrgFinancialSettings(currentOrganization).minimumPayoutMinor,
+        currentOrganization?.currency ?? 'AED'
+      )
+    )
   );
 
   useEffect(() => {
@@ -36,9 +59,13 @@ export function OrganizationSettingsPage() {
       setBrandColor(currentOrganization.brandColor);
       setCurrency(currentOrganization.currency);
       setLocale(currentOrganization.locale);
+      setDefaultLanguage(currentOrganization.defaultLanguage ?? 'en');
       const ms = getOrgMaintenanceSettings(currentOrganization);
       setMaintSettings(ms);
       setKeywordsText(ms.emergencyKeywords.join(', '));
+      const fs = getOrgFinancialSettings(currentOrganization);
+      setFinSettings(fs);
+      setMinPayoutMajor(String(fromMinorUnits(fs.minimumPayoutMinor, currentOrganization.currency)));
     }
   }, [currentOrganization]);
 
@@ -73,6 +100,7 @@ export function OrganizationSettingsPage() {
         brandColor,
         currency,
         locale,
+        defaultLanguage,
       });
       applyBrandColor(updated.brandColor);
       refreshOrganization();
@@ -111,6 +139,30 @@ export function OrganizationSettingsPage() {
     } catch (err) {
       addToast({
         title: 'Could not save maintenance settings',
+        description: err instanceof Error ? err.message : 'Check configuration values.',
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleSaveFinancial = (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const minMinor = toMinorUnits(minPayoutMajor || '0', currency);
+      const saved = organizationService.updateFinancialSettings(currentUser, {
+        ...finSettings,
+        minimumPayoutMinor: minMinor,
+      });
+      setFinSettings(saved);
+      setMinPayoutMajor(String(fromMinorUnits(saved.minimumPayoutMinor, currency)));
+      refreshOrganization();
+      addToast({
+        title: 'Financial & Statement settings saved',
+        variant: 'success',
+      });
+    } catch (err) {
+      addToast({
+        title: 'Could not save financial settings',
         description: err instanceof Error ? err.message : 'Check configuration values.',
         variant: 'error',
       });
@@ -176,6 +228,21 @@ export function OrganizationSettingsPage() {
               <option value="en-US">English (US)</option>
               <option value="en-GB">English (UK)</option>
               <option value="ar-AE">Arabic (UAE)</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="org-default-lang" className="block text-sm font-medium mb-1.5">
+              {t('org.defaultLanguage', 'Default Agency Language')}
+            </label>
+            <select
+              id="org-default-lang"
+              value={defaultLanguage}
+              onChange={(e) => setDefaultLanguage(e.target.value as LanguageCode)}
+              className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            >
+              <option value="en">English (LTR)</option>
+              <option value="ar">العربية — Arabic (RTL)</option>
             </select>
           </div>
         </div>
@@ -512,6 +579,146 @@ export function OrganizationSettingsPage() {
         <div className="flex justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
           <button type="submit" className="px-5 py-2 text-sm font-semibold rounded-lg brand-bg">
             Save Maintenance Rules
+          </button>
+        </div>
+      </form>
+
+      {/* Step 5 Financial Statements, Payouts & Fiscal Settings */}
+      <form
+        onSubmit={handleSaveFinancial}
+        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-6"
+      >
+        <div className="flex items-center gap-2">
+          <Landmark className="w-5 h-5 brand-text" />
+          <div>
+            <h2 className="text-base font-display font-semibold">
+              Owner Statements, Payouts &amp; Fiscal Policy
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Controls automated monthly draft statement day, payout thresholds, and fiscal year start.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label htmlFor="fin-stmt-day" className="block text-xs font-medium mb-1">
+              Statement Day of Month (1–28)
+            </label>
+            <input
+              id="fin-stmt-day"
+              type="number"
+              min={1}
+              max={28}
+              required
+              value={finSettings.statementDayOfMonth}
+              onChange={(e) =>
+                setFinSettings((p) => ({
+                  ...p,
+                  statementDayOfMonth: Number(e.target.value),
+                }))
+              }
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="fin-min-payout" className="block text-xs font-medium mb-1">
+              Minimum Payout Threshold ({currency})
+            </label>
+            <input
+              id="fin-min-payout"
+              type="number"
+              min={0}
+              step="0.01"
+              required
+              value={minPayoutMajor}
+              onChange={(e) => setMinPayoutMajor(e.target.value)}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="fin-fy-month" className="block text-xs font-medium mb-1">
+              Fiscal Year Start Month (1–12)
+            </label>
+            <select
+              id="fin-fy-month"
+              value={finSettings.fiscalYearStartMonth}
+              onChange={(e) =>
+                setFinSettings((p) => ({
+                  ...p,
+                  fiscalYearStartMonth: Number(e.target.value),
+                }))
+              }
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            >
+              {[
+                'January',
+                'February',
+                'March',
+                'April',
+                'May',
+                'June',
+                'July',
+                'August',
+                'September',
+                'October',
+                'November',
+                'December',
+              ].map((mName, idx) => (
+                <option key={mName} value={idx + 1}>
+                  {idx + 1} — {mName}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          <label className="flex items-center gap-2.5 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={finSettings.payoutHoldIfNegative}
+              onChange={(e) =>
+                setFinSettings((p) => ({ ...p, payoutHoldIfNegative: e.target.checked }))
+              }
+            />
+            <span>Hold owner payouts when Owner Payable balance is negative or below threshold</span>
+          </label>
+          <label className="flex items-center gap-2.5 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={finSettings.autoGenerateDraftStatements}
+              onChange={(e) =>
+                setFinSettings((p) => ({
+                  ...p,
+                  autoGenerateDraftStatements: e.target.checked,
+                }))
+              }
+            />
+            <span>Auto-generate DRAFT owner statements on scheduled statement day</span>
+          </label>
+        </div>
+
+        <div>
+          <label htmlFor="fin-retention" className="block text-xs font-medium mb-1">
+            Audit &amp; Statement Retention Note (Printed on Statements/Exports)
+          </label>
+          <textarea
+            id="fin-retention"
+            rows={2}
+            value={finSettings.reportRetentionNote}
+            onChange={(e) =>
+              setFinSettings((p) => ({ ...p, reportRetentionNote: e.target.value }))
+            }
+            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+          />
+        </div>
+
+        <div className="flex justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
+          <button type="submit" className="px-5 py-2 text-sm font-semibold rounded-lg brand-bg">
+            Save Financial Settings
           </button>
         </div>
       </form>

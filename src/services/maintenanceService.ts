@@ -498,9 +498,16 @@ function issueTenantMaintenanceChargeInvoice(
   return invoice;
 }
 
-function getLatestApprovalForTicket(ticketId: string, orgId: string): ApprovalRequest | null {
-  const list = approvalRequestRepository.findByTicket(ticketId, orgId);
-  return list.length > 0 ? list[list.length - 1] : null;
+function getLatestApprovalForTicket(
+  ticket: MaintenanceTicket,
+  orgId: string
+): ApprovalRequest | null {
+  if (ticket.approvalRequestId) {
+    const linked = approvalRequestRepository.findById(ticket.approvalRequestId, orgId);
+    if (linked) return linked;
+  }
+  const list = approvalRequestRepository.findByTicket(ticket.id, orgId);
+  return list.length > 0 ? list[0] : null;
 }
 
 function doesTicketNeedOwnerApproval(
@@ -530,7 +537,7 @@ function doesTicketNeedOwnerApproval(
     return { needed: false, owner: primaryOwner, reason: 'Within owner auto-approval limit' };
   }
 
-  const latest = getLatestApprovalForTicket(ticket.id, orgId);
+  const latest = getLatestApprovalForTicket(ticket, orgId);
   if (latest) {
     if (latest.status === 'OVERRIDDEN') {
       return { needed: false, owner: primaryOwner, reason: 'Overridden by Agency Admin' };
@@ -701,15 +708,21 @@ function refreshVendorStoredStats(vendorId: string, organizationId: string): voi
 export const maintenanceService = {
   async suggestTriage(
     actor: User,
-    input: { title: string; description: string; language?: string }
+    input: { title: string; description: string; photos?: string[]; language?: string }
   ): Promise<TriageResult> {
     const org = organizationRepository.findById(actor.organizationId);
     const settings = getOrgMaintenanceSettings(org);
     return defaultTriageProvider.suggest({
       title: input.title,
       description: input.description,
+      photos: (input.photos ?? []).slice(0, 3),
       language: input.language ?? actor.language,
+      staffLanguage: org?.defaultLanguage ?? actor.language,
       emergencyKeywords: settings.emergencyKeywords,
+      organizationId: actor.organizationId,
+      actorId: actor.id,
+      imagesConsented: actor.aiShareImages ?? true,
+      personalizationConsented: actor.aiPersonalization ?? true,
     });
   },
 
@@ -798,8 +811,14 @@ export const maintenanceService = {
     const suggestion = await defaultTriageProvider.suggest({
       title,
       description,
+      photos: photos.slice(0, 3).map((p) => p.dataUrl),
       language: actor.language,
+      staffLanguage: org?.defaultLanguage ?? actor.language,
       emergencyKeywords: settings.emergencyKeywords,
+      organizationId: actor.organizationId,
+      actorId: actor.id,
+      imagesConsented: actor.aiShareImages ?? true,
+      personalizationConsented: actor.aiPersonalization ?? true,
     });
 
     const nowIso = new Date().toISOString();
@@ -881,6 +900,11 @@ export const maintenanceService = {
             suggestedUrgency: suggestion.suggestedUrgency,
             summary: suggestion.summary,
             safetyRisk: suggestion.safetyRisk,
+            safetyReason: suggestion.safetyReason,
+            suggestedTrade: suggestion.suggestedTrade,
+            needsPhotoRequest: suggestion.needsPhotoRequest,
+            clarifyingQuestion: suggestion.clarifyingQuestion,
+            reasoning: suggestion.reasoning,
             confidence: suggestion.confidence,
             provider: suggestion.provider,
             accepted: acceptedSuggestion,
@@ -894,6 +918,20 @@ export const maintenanceService = {
         },
         actor.organizationId
       );
+
+      eventBus.emit('ai.triage_suggested', {
+        organizationId: actor.organizationId,
+        entityId: ticket.id,
+        actorId: actor.id,
+        data: {
+          ticketNumber: ticket.number,
+          provider: suggestion.provider,
+          source: suggestion.source,
+          suggestedCategory: suggestion.suggestedCategory,
+          suggestedUrgency: suggestion.suggestedUrgency,
+          safetyRisk: suggestion.safetyRisk,
+        },
+      });
 
       appendTicketEvent({
         organizationId: actor.organizationId,
@@ -1458,6 +1496,25 @@ export const maintenanceService = {
         },
       });
 
+      if (suggested) {
+        eventBus.emit(
+          acceptedSuggestion ? 'ai.triage_accepted' : 'ai.triage_overridden',
+          {
+            organizationId: actor.organizationId,
+            entityId: ticket.id,
+            actorId: actor.id,
+            data: {
+              number: ticket.number,
+              provider: suggested.provider,
+              suggestedCategory: suggested.suggestedCategory,
+              chosenCategory: saved.category,
+              suggestedUrgency: suggested.suggestedUrgency,
+              chosenUrgency: saved.urgency,
+            },
+          }
+        );
+      }
+
       return saved;
     });
   },
@@ -1511,10 +1568,15 @@ export const maintenanceService = {
 
       if (decision === 'APPROVED') {
         if (ticket.status === 'AWAITING_APPROVAL') {
-          assertTicketTransition('AWAITING_APPROVAL', 'TRIAGED');
+          const activeJob = ticket.activeJobId
+            ? vendorJobRepository.findById(ticket.activeJobId, actor.organizationId)
+            : null;
+          const targetTicketStatus: TicketStatus =
+            activeJob?.status === 'IN_PROGRESS' ? 'IN_PROGRESS' : 'TRIAGED';
+          assertTicketTransition('AWAITING_APPROVAL', targetTicketStatus);
           maintenanceTicketRepository.update(
             ticket.id,
-            { status: 'TRIAGED', updatedAt: nowIso },
+            { status: targetTicketStatus, updatedAt: nowIso },
             actor.organizationId
           );
         }
@@ -1655,10 +1717,15 @@ export const maintenanceService = {
       );
 
       if (ticket.status === 'AWAITING_APPROVAL') {
-        assertTicketTransition('AWAITING_APPROVAL', 'TRIAGED');
+        const activeJob = ticket.activeJobId
+          ? vendorJobRepository.findById(ticket.activeJobId, actor.organizationId)
+          : null;
+        const targetTicketStatus: TicketStatus =
+          activeJob?.status === 'IN_PROGRESS' ? 'IN_PROGRESS' : 'TRIAGED';
+        assertTicketTransition('AWAITING_APPROVAL', targetTicketStatus);
         maintenanceTicketRepository.update(
           ticket.id,
-          { status: 'TRIAGED', updatedAt: nowIso },
+          { status: targetTicketStatus, updatedAt: nowIso },
           actor.organizationId
         );
       }
@@ -1739,7 +1806,11 @@ export const maintenanceService = {
 
     const nowIso = new Date().toISOString();
     const existingList = approvalRequestRepository.findByTicket(ticket.id, actor.organizationId);
-    let record = existingList[existingList.length - 1] ?? null;
+    let record = ticket.approvalRequestId
+      ? approvalRequestRepository.findById(ticket.approvalRequestId, actor.organizationId) ??
+        existingList[0] ??
+        null
+      : existingList[0] ?? null;
 
     if (!record) {
       record = approvalRequestRepository.create(
@@ -1870,8 +1941,9 @@ export const maintenanceService = {
         assertTicketTransition(ticket.status, 'ASSIGNED');
       }
 
+      const expiryHours = ticket.urgency === 'EMERGENCY' ? 1 : settings.vendorOfferExpiryHours;
       const offerExpiresAt = new Date(
-        Date.now() + settings.vendorOfferExpiryHours * 3600_000
+        Date.now() + expiryHours * 3600_000
       ).toISOString();
 
       const job = vendorJobRepository.create(
@@ -2366,7 +2438,7 @@ export const maintenanceService = {
     actor: User,
     jobId: string,
     input: CompleteVendorJobInput
-  ): { job: VendorJob; ticket: MaintenanceTicket } {
+  ): { job: VendorJob; ticket: MaintenanceTicket; overrunApprovalRequired?: boolean } {
     const job = vendorJobRepository.findById(jobId, actor.organizationId);
     if (!job) throw new TenantIsolationError('Vendor job not found.');
     const ticket = maintenanceTicketRepository.findById(job.ticketId, actor.organizationId);
@@ -2413,11 +2485,21 @@ export const maintenanceService = {
       validateMediaFile(input.invoiceFile, true);
     }
 
-    assertVendorJobTransition(job.status, 'DONE');
-    assertTicketTransition(ticket.status, 'COMPLETED');
+    const overrunCheck = doesTicketNeedOwnerApproval(
+      ticket,
+      input.finalCostMinor,
+      actor.organizationId
+    );
+
+    if (!overrunCheck.needed) {
+      assertVendorJobTransition(job.status, 'DONE');
+      assertTicketTransition(ticket.status, 'COMPLETED');
+    }
 
     const nowIso = new Date().toISOString();
     const today = todayIsoDate();
+    const org = organizationRepository.findById(actor.organizationId);
+    const settings = getOrgMaintenanceSettings(org);
 
     return runAtomically(() => {
       const afterPhotoIds = [...job.afterPhotoIds];
@@ -2458,6 +2540,125 @@ export const maintenanceService = {
           actor.organizationId
         );
         invoiceDocumentId = invDoc.id;
+      }
+
+      if (overrunCheck.needed && overrunCheck.owner) {
+        assertTicketTransition(ticket.status, 'AWAITING_APPROVAL');
+        const pausedJob = vendorJobRepository.update(
+          job.id,
+          {
+            afterPhotoIds,
+            costBreakdown: { labourMinor, materialsMinor, otherMinor },
+            finalCostMinor: input.finalCostMinor,
+            invoiceDocumentId,
+            notes: input.notes?.trim() || job.notes,
+            updatedAt: nowIso,
+          },
+          actor.organizationId
+        );
+
+        const expiresAt = new Date(
+          Date.now() + settings.approvalExpiryHours * 3600_000
+        ).toISOString();
+        const approvalReq = approvalRequestRepository.create(
+          {
+            id: generateId('apr'),
+            organizationId: actor.organizationId,
+            ticketId: ticket.id,
+            ownerId: overrunCheck.owner.id,
+            estimatedCostMinor: input.finalCostMinor,
+            status: 'PENDING',
+            reason: 'cost overrun',
+            expiresAt,
+            createdAt: nowIso,
+          },
+          actor.organizationId
+        );
+
+        const pausedTicket = maintenanceTicketRepository.update(
+          ticket.id,
+          {
+            status: 'AWAITING_APPROVAL',
+            estimatedCostMinor: input.finalCostMinor,
+            approvalRequestId: approvalReq.id,
+            updatedAt: nowIso,
+          },
+          actor.organizationId
+        );
+
+        appendTicketEvent({
+          organizationId: actor.organizationId,
+          ticketId: ticket.id,
+          actorId: actor.id,
+          actorRole: actor.role,
+          type: 'APPROVAL_REQUESTED',
+          payload: {
+            approvalId: approvalReq.id,
+            ownerId: overrunCheck.owner.id,
+            estimatedCostMinor: input.finalCostMinor,
+            reason: 'cost overrun',
+          },
+          createdAt: nowIso,
+        });
+
+        auditService.record({
+          organizationId: actor.organizationId,
+          actorId: actor.id,
+          action: 'UPDATE',
+          entity: 'APPROVAL_REQUEST',
+          entityId: approvalReq.id,
+          before: { ticketStatus: ticket.status, estimatedCostMinor: ticket.estimatedCostMinor ?? 0 },
+          after: {
+            buildingId: ticket.buildingId,
+            status: 'PENDING',
+            reason: 'cost overrun',
+            estimatedCostMinor: input.finalCostMinor,
+          },
+        });
+
+        eventBus.emit('approval.requested', {
+          organizationId: actor.organizationId,
+          entityId: approvalReq.id,
+          actorId: actor.id,
+          data: {
+            ticketId: ticket.id,
+            ticketNumber: ticket.number,
+            ownerId: overrunCheck.owner.id,
+            estimatedCostMinor: input.finalCostMinor,
+            reason: 'cost overrun',
+          },
+        });
+
+        if (overrunCheck.owner.userId) {
+          notificationService.notifyUsers({
+            organizationId: actor.organizationId,
+            actorId: actor.id,
+            userIds: [overrunCheck.owner.userId],
+            title: `Cost overrun approval needed: ${ticket.number}`,
+            body: `Final job cost (${fromMinorUnits(input.finalCostMinor, org?.currency ?? 'AED')}) exceeded the approved overrun threshold.`,
+            link: '/portal',
+            dedupeKey: `apr_ovr_${approvalReq.id}`,
+          });
+        }
+
+        const staffIds = getBuildingStaffUserIds(actor.organizationId, ticket.buildingId);
+        if (staffIds.length > 0) {
+          notificationService.notifyUsers({
+            organizationId: actor.organizationId,
+            actorId: actor.id,
+            userIds: staffIds,
+            title: `Cost overrun paused completion on ${ticket.number}`,
+            body: `Awaiting owner re-approval for ${fromMinorUnits(input.finalCostMinor, org?.currency ?? 'AED')}.`,
+            link: `/maintenance/${ticket.id}`,
+            dedupeKey: `apr_ovr_staff_${approvalReq.id}`,
+          });
+        }
+
+        return {
+          job: pausedJob,
+          ticket: pausedTicket,
+          overrunApprovalRequired: true,
+        };
       }
 
       const updatedJob = vendorJobRepository.update(
@@ -2596,6 +2797,33 @@ export const maintenanceService = {
           link: `/maintenance/${ticket.id}`,
           dedupeKey: `mnt_done_${job.id}`,
         });
+      }
+
+      if (ticket.urgency === 'EMERGENCY' && input.finalCostMinor > 0 && ticket.costResponsibility === 'OWNER') {
+        const primaryOwner = getPrimaryOwnerForTicket(ticket);
+        if (primaryOwner?.userId) {
+          appendTicketEvent({
+            organizationId: actor.organizationId,
+            ticketId: ticket.id,
+            actorId: actor.id,
+            actorRole: actor.role,
+            type: 'EMERGENCY_OWNER_NOTICE',
+            payload: {
+              finalCostMinor: input.finalCostMinor,
+              ownerId: primaryOwner.id,
+            },
+            createdAt: nowIso,
+          });
+          notificationService.notifyUsers({
+            organizationId: actor.organizationId,
+            actorId: actor.id,
+            userIds: [primaryOwner.userId],
+            title: `Emergency repair cost notice: ${ticket.number}`,
+            body: `Emergency repair completed (${fromMinorUnits(input.finalCostMinor, org?.currency ?? 'AED')}). Review or flag dispute in your portal.`,
+            link: '/portal',
+            dedupeKey: `em_post_${job.id}`,
+          });
+        }
       }
 
       return { job: updatedJob, ticket: updatedTicket };

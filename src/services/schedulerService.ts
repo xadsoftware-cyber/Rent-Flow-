@@ -11,7 +11,8 @@ import type {
   SchedulerJobRun,
   User,
 } from '@/src/domain/types';
-import { addDaysIso, addMonthsIso, diffDaysBetween, todayIsoDate } from '@/src/lib/date';
+import { addDaysIso, addMonthsIso, currentYearMonth, diffDaysBetween, todayIsoDate } from '@/src/lib/date';
+import { getOrgFinancialSettings } from '@/src/lib/financialSettings';
 import { generateId } from '@/src/lib/id';
 import { generateLeaseInvoiceSchedule } from '@/src/lib/invoiceSchedule';
 import { deriveInvoiceStatus, getOrgBillingSettings } from '@/src/lib/invoiceStatus';
@@ -25,16 +26,23 @@ import {
 } from '@/src/lib/maintenanceStateMachine';
 import { fromMinorUnits } from '@/src/lib/money';
 import {
+  accountingPeriodRepository,
+  aiSettingsRepository,
   approvalRequestRepository,
   buildingRepository,
   chequeRepository,
+  extractionJobRepository,
   gatewaySessionRepository,
+  insightRepository,
+  integrityCheckRepository,
   invoiceRepository,
   leaseRepository,
   maintenanceTicketRepository,
+  messageDraftRepository,
   organizationRepository,
   ownershipRepository,
   ownerRepository,
+  ownerStatementRepository,
   paymentRepository,
   recurringTaskRepository,
   schedulerRepository,
@@ -45,13 +53,19 @@ import {
   vendorJobRepository,
   vendorRepository,
 } from '@/src/repositories';
+import { accountingPeriodService } from './accountingPeriodService';
+import { aiService, getDefaultAiSettings } from './aiService';
+import { assistantService } from './assistantService';
 import { auditService } from './auditService';
 import { calculatePolicyLateFeeMinor } from './billingService';
 import { eventBus } from './eventBus';
+import { insightService } from './insightService';
+import { integrityService } from './integrityService';
 import { ledgerService } from './ledgerService';
 import { maintenanceService } from './maintenanceService';
 import { notificationService } from './notificationService';
 import { assertCan } from './permissionService';
+import { statementService } from './statementService';
 
 export interface SchedulerJobMetadata {
   jobName: SchedulerJobName;
@@ -178,6 +192,83 @@ export const SCHEDULER_JOBS: SchedulerJobMetadata[] = [
     label: 'Generate Preventive Maintenance Tickets',
     description:
       'Creates maintenance tickets for active RecurringTasks on or after nextDueDate and advances the schedule cleanly.',
+    cadence: 'On load & every 60s',
+  },
+  {
+    jobName: 'generateDraftStatements',
+    label: 'Generate Draft Owner Statements',
+    description:
+      'Generates monthly DRAFT owner statements when auto-generation is enabled and statementDayOfMonth has been reached.',
+    cadence: 'On load & every 60s',
+  },
+  {
+    jobName: 'statementFinalizationReminder',
+    label: 'Statement Finalization Reminder',
+    description:
+      'Alerts Agency Admins when DRAFT owner statements remain unfinalized for review.',
+    cadence: 'On load & every 60s',
+  },
+  {
+    jobName: 'payoutDueReminder',
+    label: 'Owner Payout Due Reminder',
+    description:
+      'Notifies Agency Admins of owners holding positive OWNER_PAYABLE balances above minimum payout threshold.',
+    cadence: 'On load & every 60s',
+  },
+  {
+    jobName: 'nightlyIntegrityCheck',
+    label: 'Nightly Financial Integrity Check',
+    description:
+      'Runs all 10 automated general-ledger reconciliation checks and notifies admins on any failure.',
+    cadence: 'Daily & on demand',
+  },
+  {
+    jobName: 'periodCloseReminder',
+    label: 'Accounting Period Close Reminder',
+    description:
+      'Reminds Agency Admins when prior-month accounting periods are still OPEN with zero pending drafts.',
+    cadence: 'On load & every 60s',
+  },
+  {
+    jobName: 'computeInsights',
+    label: 'Compute Portfolio Insights',
+    description:
+      'Runs 8 deterministic operational & financial anomaly detectors, deduplicates findings, and notifies staff on ALERTs.',
+    cadence: 'On load & every 60s',
+  },
+  {
+    jobName: 'dailyCollectionQueue',
+    label: 'Daily Rent Collection Queue Scan',
+    description:
+      'Scans overdue invoices against collection escalation policy and alerts staff when collection drafts await review.',
+    cadence: 'Daily & on load',
+  },
+  {
+    jobName: 'aiBudgetMonthlyReset',
+    label: 'AI Monthly Budget Reset',
+    description:
+      'Resets monthly AI budget alert flags cleanly when transitioning into a new calendar month.',
+    cadence: 'Monthly & on load',
+  },
+  {
+    jobName: 'cleanupAssistantConversations',
+    label: 'Cleanup Expired Assistant History',
+    description:
+      'Deletes Tenant & Owner assistant conversations older than 30 days.',
+    cadence: 'Daily & on demand',
+  },
+  {
+    jobName: 'cleanupExtractionJobs',
+    label: 'Cleanup Old Extraction Jobs',
+    description:
+      'Removes unconfirmed lease extraction jobs older than 30 days to keep storage lean.',
+    cadence: 'Daily & on demand',
+  },
+  {
+    jobName: 'aiHealthCheck',
+    label: 'AI Provider Health Check',
+    description:
+      'Checks server-side Gemini availability and updates the admin AI status badge.',
     cadence: 'On load & every 60s',
   },
 ];
@@ -1398,6 +1489,229 @@ function executeJob(actor: User, jobName: SchedulerJobName): SchedulerJobRun {
           });
         }
       }
+    } else if (jobName === 'generateDraftStatements') {
+      const org = organizationRepository.findById(orgId);
+      const finSettings = getOrgFinancialSettings(org);
+      const dayOfMonth = Number(today.slice(8, 10));
+      if (finSettings.autoGenerateDraftStatements && dayOfMonth >= finSettings.statementDayOfMonth) {
+        const curYm = currentYearMonth();
+        const period = accountingPeriodService.ensurePeriod(orgId, curYm);
+        if (period.status === 'OPEN') {
+          const owners = ownerRepository.findAll(orgId).filter((o) => o.status === 'ACTIVE');
+          for (const owner of owners) {
+            const existing = ownerStatementRepository
+              .findByOwner(owner.id, orgId)
+              .find((s) => s.periodMonth === curYm && s.status !== 'VOID');
+            if (!existing) {
+              statementService.generateDraftForOwnerInOrg(orgId, actor.id, owner.id, curYm);
+              itemsProcessed += 1;
+            }
+          }
+        }
+      }
+    } else if (jobName === 'statementFinalizationReminder') {
+      const drafts = ownerStatementRepository
+        .findAll(orgId)
+        .filter((s) => s.status === 'DRAFT');
+      if (drafts.length > 0) {
+        const adminIds = userRepository
+          .findAll(orgId)
+          .filter((u) => u.status === 'ACTIVE' && u.role === 'AGENCY_ADMIN')
+          .map((u) => u.id);
+        const months = Array.from(new Set(drafts.map((d) => d.periodMonth))).sort().join(', ');
+        const created = notificationService.notifyUsers({
+          organizationId: orgId,
+          actorId: actor.id,
+          userIds: adminIds,
+          title: `${drafts.length} draft owner statement(s) pending finalization`,
+          body: `Draft statements for ${months} are ready to review and finalize.`,
+          link: '/statements',
+          dedupeKey: `stmt_fin_rem_${today}`,
+        });
+        itemsProcessed += created.length;
+      }
+    } else if (jobName === 'payoutDueReminder') {
+      const org = organizationRepository.findById(orgId);
+      const finSettings = getOrgFinancialSettings(org);
+      const owners = ownerRepository.findAll(orgId).filter((o) => o.status === 'ACTIVE');
+      const eligible = owners.filter((o) => {
+        const bal = ledgerService.getOwnerPayableBalanceMinor(orgId, o.id);
+        return bal > 0 && (bal >= finSettings.minimumPayoutMinor || finSettings.minimumPayoutMinor === 0);
+      });
+      if (eligible.length > 0) {
+        const adminIds = userRepository
+          .findAll(orgId)
+          .filter((u) => u.status === 'ACTIVE' && u.role === 'AGENCY_ADMIN')
+          .map((u) => u.id);
+        const created = notificationService.notifyUsers({
+          organizationId: orgId,
+          actorId: actor.id,
+          userIds: adminIds,
+          title: `${eligible.length} owner(s) due for payout`,
+          body: `Review eligible OWNER_PAYABLE balances and initiate batch or single payouts.`,
+          link: '/payouts',
+          dedupeKey: `payout_due_rem_${today}`,
+        });
+        itemsProcessed += created.length;
+      }
+    } else if (jobName === 'nightlyIntegrityCheck') {
+      const latest = integrityCheckRepository.findLatest(orgId);
+      if (!latest || latest.runAt.slice(0, 10) !== today) {
+        integrityService.runChecksForOrganization(orgId, actor.id);
+        itemsProcessed += 1;
+      }
+    } else if (jobName === 'periodCloseReminder') {
+      const curYm = currentYearMonth();
+      const periods = accountingPeriodService.ensurePeriodsForOrganization(orgId);
+      const openPastPeriods = periods.filter(
+        (p) => p.status === 'OPEN' && p.periodMonth < curYm
+      );
+      if (openPastPeriods.length > 0) {
+        const adminIds = userRepository
+          .findAll(orgId)
+          .filter((u) => u.status === 'ACTIVE' && u.role === 'AGENCY_ADMIN')
+          .map((u) => u.id);
+        for (const p of openPastPeriods) {
+          const created = notificationService.notifyUsers({
+            organizationId: orgId,
+            actorId: actor.id,
+            userIds: adminIds,
+            title: `Prior period ${p.periodMonth} is still OPEN`,
+            body: `Finalize statements and close accounting period ${p.periodMonth} to lock historical postings.`,
+            link: '/accounting/periods',
+            dedupeKey: `period_close_rem_${p.periodMonth}`,
+          });
+          itemsProcessed += created.length;
+        }
+      }
+    } else if (jobName === 'computeInsights') {
+      const candidates = insightService.detectCandidates(orgId);
+      for (const cand of candidates) {
+        if (insightRepository.findByDedupeKey(cand.dedupeKey, orgId)) continue;
+        const created = insightRepository.create(
+          {
+            id: generateId('ins'),
+            organizationId: orgId,
+            type: cand.type,
+            severity: cand.severity,
+            buildingId: cand.buildingId,
+            unitId: cand.unitId,
+            adminOnly: cand.adminOnly,
+            headline: cand.headline,
+            summary: cand.summary,
+            aiSuggestion: cand.deterministicSuggestion,
+            evidenceLinks: cand.evidenceLinks,
+            status: 'ACTIVE',
+            dedupeKey: cand.dedupeKey,
+            detectedAt: nowIso,
+          },
+          orgId
+        );
+        itemsProcessed += 1;
+        eventBus.emit('insight.detected', {
+          organizationId: orgId,
+          entityId: created.id,
+          actorId: actor.id,
+          data: { type: created.type, severity: created.severity, buildingId: created.buildingId ?? null },
+        });
+        if (created.severity === 'ALERT') {
+          const staffIds = userRepository
+            .findAll(orgId)
+            .filter((u) => {
+              if (u.status !== 'ACTIVE') return false;
+              if (u.role === 'AGENCY_ADMIN') return true;
+              if (
+                u.role === 'BUILDING_MANAGER' &&
+                !created.adminOnly &&
+                (!created.buildingId || u.assignedBuildingIds.includes(created.buildingId))
+              ) {
+                return true;
+              }
+              return false;
+            })
+            .map((u) => u.id);
+          if (staffIds.length > 0) {
+            notificationService.notifyUsers({
+              organizationId: orgId,
+              actorId: actor.id,
+              userIds: staffIds,
+              title: `Alert insight: ${created.headline}`,
+              body: created.summary,
+              link: '/insights',
+              dedupeKey: `ins_alert_${created.id}`,
+            });
+          }
+        }
+      }
+    } else if (jobName === 'dailyCollectionQueue') {
+      const overdueCount = invoiceRepository
+        .findAll(orgId)
+        .filter((i) => i.status === 'OVERDUE' && i.balanceMinor > 0).length;
+      const pendingDrafts = messageDraftRepository
+        .findAll(orgId)
+        .filter((d) => d.status === 'DRAFT').length;
+      if (overdueCount > 0 || pendingDrafts > 0) {
+        const staffIds = userRepository
+          .findAll(orgId)
+          .filter(
+            (u) =>
+              u.status === 'ACTIVE' &&
+              (u.role === 'AGENCY_ADMIN' || u.role === 'BUILDING_MANAGER')
+          )
+          .map((u) => u.id);
+        if (staffIds.length > 0) {
+          const sent = notificationService.notifyUsers({
+            organizationId: orgId,
+            actorId: actor.id,
+            userIds: staffIds,
+            title: `Collection queue ready (${overdueCount} overdue, ${pendingDrafts} draft)`,
+            body: 'Review and approve overdue tenant reminder drafts in the Collections Queue.',
+            link: '/collections',
+            dedupeKey: `col_daily_${today}`,
+          });
+          itemsProcessed += sent.length;
+        }
+      }
+    } else if (jobName === 'aiBudgetMonthlyReset') {
+      const curYm = currentYearMonth();
+      const settings = aiSettingsRepository.findByOrg(orgId) ?? getDefaultAiSettings(orgId);
+      const needsReset =
+        (settings.budgetWarningSentMonth && settings.budgetWarningSentMonth < curYm) ||
+        (settings.budgetExhaustedSentMonth && settings.budgetExhaustedSentMonth < curYm);
+      if (needsReset) {
+        aiSettingsRepository.upsert(
+          {
+            ...settings,
+            budgetWarningSentMonth:
+              settings.budgetWarningSentMonth && settings.budgetWarningSentMonth >= curYm
+                ? settings.budgetWarningSentMonth
+                : undefined,
+            budgetExhaustedSentMonth:
+              settings.budgetExhaustedSentMonth && settings.budgetExhaustedSentMonth >= curYm
+                ? settings.budgetExhaustedSentMonth
+                : undefined,
+            updatedAt: nowIso,
+          },
+          orgId
+        );
+        itemsProcessed += 1;
+      }
+    } else if (jobName === 'cleanupAssistantConversations') {
+      itemsProcessed = assistantService.cleanupExpiredConversations(orgId);
+    } else if (jobName === 'cleanupExtractionJobs') {
+      const cutoffMs = Date.now() - 30 * 86_400_000;
+      const jobs = extractionJobRepository.findAll(orgId);
+      for (const j of jobs) {
+        if (j.status !== 'CONFIRMED' && new Date(j.createdAt).getTime() < cutoffMs) {
+          extractionJobRepository.delete(j.id, orgId);
+          itemsProcessed += 1;
+        }
+      }
+    } else if (jobName === 'aiHealthCheck') {
+      if (typeof fetch === 'function' && typeof window !== 'undefined') {
+        void aiService.checkHealth(orgId, { probe: false, actorId: actor.id });
+      }
+      itemsProcessed = 1;
     }
   } catch (err) {
     errorCount += 1;

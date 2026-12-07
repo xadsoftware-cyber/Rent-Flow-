@@ -13,15 +13,19 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  AccountingPeriodStatus,
   ApprovalStatus,
   BuildingStatus,
   ChequeStatus,
+  DepositSettlementStatus,
   InvoiceStatus,
   LeaseStatus,
   OrganizationStatus,
   OwnerStatus,
   PaymentStatus,
+  PayoutStatus,
   Role,
+  StatementStatus,
   TenantStatus,
   TicketStatus,
   TicketUrgency,
@@ -364,6 +368,88 @@ export function PersonStatusBadge({
     >
       <Archive className="w-3.5 h-3.5 shrink-0" />
       <span>{status === 'FORMER' ? 'Former' : 'Inactive'}</span>
+    </span>
+  );
+}
+
+export function StatementStatusBadge({ status }: { status: StatementStatus }) {
+  const config: Record<StatementStatus, { label: string; tone: BadgeTone; Icon: typeof Clock }> = {
+    DRAFT: { label: 'Draft', tone: 'slate', Icon: FileEdit },
+    FINAL: { label: 'Final', tone: 'blue', Icon: CheckCircle2 },
+    PAID: { label: 'Paid', tone: 'emerald', Icon: CheckCircle2 },
+    VOID: { label: 'Void', tone: 'red', Icon: Ban },
+  };
+  const { label, tone, Icon } = config[status];
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 ${TONE_CLASSES[tone]}`}
+    >
+      <Icon className="w-3.5 h-3.5 shrink-0" />
+      <span>{label}</span>
+    </span>
+  );
+}
+
+export function PayoutStatusBadge({ status }: { status: PayoutStatus }) {
+  const config: Record<PayoutStatus, { label: string; tone: BadgeTone; Icon: typeof Clock }> = {
+    PENDING: { label: 'Pending', tone: 'amber', Icon: Clock },
+    PAID: { label: 'Paid', tone: 'emerald', Icon: CheckCircle2 },
+    FAILED: { label: 'Failed', tone: 'red', Icon: XCircle },
+    REVERSED: { label: 'Reversed', tone: 'slate', Icon: Ban },
+  };
+  const { label, tone, Icon } = config[status];
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 ${TONE_CLASSES[tone]}`}
+    >
+      <Icon className="w-3.5 h-3.5 shrink-0" />
+      <span>{label}</span>
+    </span>
+  );
+}
+
+export function PeriodStatusBadge({ status }: { status: AccountingPeriodStatus }) {
+  const tone: BadgeTone = status === 'OPEN' ? 'emerald' : 'slate';
+  const Icon = status === 'OPEN' ? CheckCircle2 : Archive;
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 ${TONE_CLASSES[tone]}`}
+    >
+      <Icon className="w-3.5 h-3.5 shrink-0" />
+      <span>{status === 'OPEN' ? 'Open' : 'Closed'}</span>
+    </span>
+  );
+}
+
+export function IntegrityStatusBadge({ status }: { status: 'PASS' | 'FAIL' }) {
+  const tone: BadgeTone = status === 'PASS' ? 'emerald' : 'red';
+  const Icon = status === 'PASS' ? CheckCircle2 : AlertTriangle;
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-semibold rounded-md border whitespace-nowrap shrink-0 ${TONE_CLASSES[tone]}`}
+    >
+      <Icon className="w-3.5 h-3.5 shrink-0" />
+      <span>{status}</span>
+    </span>
+  );
+}
+
+export function SettlementStatusBadge({ status }: { status: DepositSettlementStatus }) {
+  const config: Record<
+    DepositSettlementStatus,
+    { label: string; tone: BadgeTone; Icon: typeof Clock }
+  > = {
+    DRAFT: { label: 'Draft', tone: 'amber', Icon: FileEdit },
+    COMPLETED: { label: 'Completed', tone: 'emerald', Icon: CheckCircle2 },
+    CANCELLED: { label: 'Cancelled', tone: 'slate', Icon: Ban },
+  };
+  const { label, tone, Icon } = config[status];
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 ${TONE_CLASSES[tone]}`}
+    >
+      <Icon className="w-3.5 h-3.5 shrink-0" />
+      <span>{label}</span>
     </span>
   );
 }

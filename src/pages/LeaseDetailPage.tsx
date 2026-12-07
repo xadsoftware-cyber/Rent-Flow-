@@ -2,18 +2,27 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  Plus,
   RefreshCw,
+  ShieldCheck,
+  Trash2,
   X,
   XCircle,
 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ConfirmDialog } from '@/src/components/ConfirmDialog';
 import { DocumentManager } from '@/src/components/DocumentManager';
-import { InvoiceStatusBadge, LeaseStatusBadge } from '@/src/components/StatusBadge';
+import {
+  InvoiceStatusBadge,
+  LeaseStatusBadge,
+  SettlementStatusBadge,
+} from '@/src/components/StatusBadge';
+import type { DepositDeductionCategory, DepositSettlement } from '@/src/domain/types';
 import { addDaysIso, addMonthsIso, todayIsoDate } from '@/src/lib/date';
 import { AuthorizationError } from '@/src/lib/errors';
-import { formatMoney, toMinorUnits } from '@/src/lib/money';
+import { formatMoney, fromMinorUnits, toMinorUnits } from '@/src/lib/money';
 import { ForbiddenPage } from '@/src/pages/ForbiddenPage';
+import { depositSettlementService } from '@/src/services/depositSettlementService';
 import { leaseService } from '@/src/services/leaseService';
 import { can } from '@/src/services/permissionService';
 import { useAppStore } from '@/src/store/useAppStore';
@@ -44,6 +53,20 @@ export function LeaseDetailPage() {
   const [deductionsMajor, setDeductionsMajor] = useState('0');
   const [deductionNotes, setDeductionNotes] = useState('');
 
+  // Step 5 Deposit Settlement Builder Modal/Form
+  const [settlementOpen, setSettlementOpen] = useState(false);
+  const [editingSettlementId, setEditingSettlementId] = useState<string | undefined>(undefined);
+  const [settlementDate, setSettlementDate] = useState(todayIsoDate());
+  const [settlementNotes, setSettlementNotes] = useState('');
+  const [deductionRows, setDeductionRows] = useState<
+    Array<{
+      id?: string;
+      category: DepositDeductionCategory;
+      description: string;
+      amountMajor: string;
+    }>
+  >([]);
+
   const lookup = useMemo(() => {
     if (!currentUser) return { bundle: null, forbidden: false };
     try {
@@ -55,6 +78,23 @@ export function LeaseDetailPage() {
       return { bundle: null, forbidden: false };
     }
   }, [currentUser, id, dataVersion]);
+
+  const settlements = useMemo(() => {
+    if (!currentUser || !lookup.bundle) return [];
+    try {
+      return depositSettlementService.listByLease(currentUser, lookup.bundle.lease.id);
+    } catch {
+      return [];
+    }
+  }, [currentUser, lookup.bundle, dataVersion]);
+
+  const depositHeldMinor = useMemo(() => {
+    if (!currentOrganization || !lookup.bundle) return 0;
+    return depositSettlementService.getDepositHeldForLeaseMinor(
+      currentOrganization.id,
+      lookup.bundle.lease.id
+    );
+  }, [currentOrganization, lookup.bundle, dataVersion]);
 
   const currency = currentOrganization?.currency ?? 'AED';
   const locale = currentOrganization?.locale ?? 'en-AE';
@@ -152,6 +192,113 @@ export function LeaseDetailPage() {
   const totalNonVoidMinor = invoices
     .filter((i) => i.status !== 'VOID')
     .reduce((acc, i) => acc + i.amountMinor, 0);
+
+  const canManageDeposit = can(currentUser, 'create', 'deposit_settlement', unit?.buildingId);
+  const completedSettlement = settlements.find((s) => s.status === 'COMPLETED') ?? null;
+  const draftSettlement = settlements.find((s) => s.status === 'DRAFT') ?? null;
+
+  const openSettlementEditor = (existing?: DepositSettlement) => {
+    if (existing) {
+      setEditingSettlementId(existing.id);
+      setSettlementDate(existing.settlementDate);
+      setSettlementNotes(existing.notes);
+      setDeductionRows(
+        existing.deductions.map((d) => ({
+          id: d.id,
+          category: d.category,
+          description: d.description,
+          amountMajor: String(fromMinorUnits(d.amountMinor, currency)),
+        }))
+      );
+    } else {
+      setEditingSettlementId(undefined);
+      setSettlementDate(todayIsoDate());
+      setSettlementNotes('');
+      setDeductionRows([]);
+    }
+    setSettlementOpen(true);
+  };
+
+  const builderTotalDeductionsMinor = deductionRows.reduce((s, r) => {
+    const val = Number(r.amountMajor);
+    if (!Number.isFinite(val) || val < 0) return s;
+    return s + toMinorUnits(r.amountMajor || '0', currency);
+  }, 0);
+  const builderRefundMinor = depositHeldMinor - builderTotalDeductionsMinor;
+
+  const handleSaveSettlementDraft = (completeNow: boolean) => {
+    try {
+      const saved = depositSettlementService.saveDraft(currentUser, {
+        leaseId: lease.id,
+        settlementId: editingSettlementId,
+        settlementDate,
+        notes: settlementNotes,
+        deductions: deductionRows.map((r) => ({
+          id: r.id,
+          category: r.category,
+          description: r.description,
+          amountMinor: toMinorUnits(r.amountMajor || '0', currency),
+        })),
+      });
+
+      if (completeNow) {
+        const res = depositSettlementService.completeSettlement(currentUser, saved.id);
+        setSettlementOpen(false);
+        bumpDataVersion();
+        addToast({
+          title: 'Security deposit settled & posted to ledger',
+          description: res.rerouted
+            ? `Posted to ${res.ledgerEntries[0]?.date} (closed period reroute).`
+            : `Refund: ${formatMoney(res.settlement.refundMinor, currency, locale)} · Deductions: ${formatMoney(res.settlement.totalDeductionsMinor, currency, locale)}`,
+          variant: res.rerouted ? 'warning' : 'success',
+        });
+      } else {
+        setSettlementOpen(false);
+        bumpDataVersion();
+        addToast({ title: 'Deposit settlement draft saved', variant: 'success' });
+      }
+    } catch (err) {
+      addToast({
+        title: 'Deposit settlement failed',
+        description: err instanceof Error ? err.message : 'Check deduction items and amounts.',
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleCompleteExistingDraft = (settlementId: string) => {
+    try {
+      const res = depositSettlementService.completeSettlement(currentUser, settlementId);
+      bumpDataVersion();
+      addToast({
+        title: 'Security deposit settled & posted to ledger',
+        description: res.rerouted
+          ? `Rerouted to ${res.ledgerEntries[0]?.date} due to closed period lock.`
+          : `Refund: ${formatMoney(res.settlement.refundMinor, currency, locale)}`,
+        variant: res.rerouted ? 'warning' : 'success',
+      });
+    } catch (err) {
+      addToast({
+        title: 'Cannot complete settlement',
+        description: err instanceof Error ? err.message : 'Unable to settle deposit.',
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleCancelDraft = (settlementId: string) => {
+    try {
+      depositSettlementService.cancelSettlement(currentUser, settlementId);
+      bumpDataVersion();
+      addToast({ title: 'Deposit settlement draft cancelled', variant: 'info' });
+    } catch (err) {
+      addToast({
+        title: 'Cannot cancel draft',
+        description: err instanceof Error ? err.message : 'Action not permitted.',
+        variant: 'error',
+      });
+    }
+  };
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -327,6 +474,121 @@ export function LeaseDetailPage() {
                 </dd>
               </div>
             </dl>
+          )}
+        </section>
+      )}
+
+      {/* Step 5 Security Deposit Settlement (Ledger-Backed) */}
+      {(depositHeldMinor > 0 || settlements.length > 0) && lease.status !== 'DRAFT' && (
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-display font-semibold flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 brand-text" />
+                Security Deposit Settlement
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                Deposit Held: {formatMoney(depositHeldMinor, currency, locale)} · Deductions credit owners at 0% agency commission.
+              </p>
+            </div>
+
+            {canManageDeposit && !completedSettlement && (
+              <div className="flex items-center gap-2">
+                {draftSettlement ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => openSettlementEditor(draftSettlement)}
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      Edit Draft
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCompleteExistingDraft(draftSettlement.id)}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg brand-bg"
+                    >
+                      Complete Settlement
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCancelDraft(draftSettlement.id)}
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400"
+                    >
+                      Cancel Draft
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openSettlementEditor()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg brand-bg"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Create Deposit Settlement
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {settlements.length === 0 ? (
+            <p className="text-sm text-slate-500 dark:text-slate-400 py-3 border border-dashed border-slate-200 dark:border-slate-800 rounded-lg text-center">
+              No formal deposit settlement recorded yet. Deposit remains held in trust.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {settlements.map((s) => (
+                <div
+                  key={s.id}
+                  className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <SettlementStatusBadge status={s.status} />
+                      <span className="text-xs font-mono text-slate-500 tabular-nums">
+                        Date: {s.settlementDate}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-4 text-xs tabular-nums">
+                      <span>
+                        Held: <strong>{formatMoney(s.depositHeldMinor, currency, locale)}</strong>
+                      </span>
+                      <span>
+                        Deductions:{' '}
+                        <strong className="text-amber-700 dark:text-amber-400">
+                          {formatMoney(s.totalDeductionsMinor, currency, locale)}
+                        </strong>
+                      </span>
+                      <span>
+                        Refund:{' '}
+                        <strong className="text-emerald-700 dark:text-emerald-400">
+                          {formatMoney(s.refundMinor, currency, locale)}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+
+                  {s.deductions.length > 0 && (
+                    <ul className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs">
+                      {s.deductions.map((d) => (
+                        <li key={d.id} className="py-1.5 flex items-center justify-between gap-3">
+                          <span>
+                            <span className="font-mono font-semibold mr-2">{d.category}</span>
+                            {d.description}
+                          </span>
+                          <span className="font-semibold tabular-nums">
+                            {formatMoney(d.amountMinor, currency, locale)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {s.notes && <p className="text-xs text-slate-500">{s.notes}</p>}
+                </div>
+              ))}
+            </div>
           )}
         </section>
       )}
@@ -671,6 +933,207 @@ export function LeaseDetailPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Security Deposit Settlement Builder Modal */}
+      {settlementOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-xl space-y-4 my-auto">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-display font-bold">Security Deposit Settlement</h2>
+              <button
+                type="button"
+                onClick={() => setSettlementOpen(false)}
+                aria-label="Close modal"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 text-xs tabular-nums">
+              <div>
+                <p className="text-slate-500">Deposit Held</p>
+                <p className="text-sm font-bold mt-0.5">
+                  {formatMoney(depositHeldMinor, currency, locale)}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">Total Deductions</p>
+                <p className="text-sm font-bold text-amber-700 dark:text-amber-400 mt-0.5">
+                  {formatMoney(builderTotalDeductionsMinor, currency, locale)}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">Refund to Tenant</p>
+                <p
+                  className={`text-sm font-bold mt-0.5 ${
+                    builderRefundMinor < 0
+                      ? 'text-red-600 dark:text-red-400'
+                      : 'text-emerald-700 dark:text-emerald-400'
+                  }`}
+                >
+                  {formatMoney(builderRefundMinor, currency, locale)}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="dps-date" className="block text-xs font-medium mb-1">
+                  Settlement Date *
+                </label>
+                <input
+                  id="dps-date"
+                  type="date"
+                  value={settlementDate}
+                  onChange={(e) => setSettlementDate(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
+                />
+              </div>
+              <div>
+                <label htmlFor="dps-notes" className="block text-xs font-medium mb-1">
+                  Settlement Notes
+                </label>
+                <input
+                  id="dps-notes"
+                  value={settlementNotes}
+                  onChange={(e) => setSettlementNotes(e.target.value)}
+                  placeholder="Move-out inspection summary..."
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Itemized Deductions ({deductionRows.length})
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDeductionRows((prev) => [
+                      ...prev,
+                      { category: 'CLEANING', description: '', amountMajor: '0' },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Deduction
+                </button>
+              </div>
+
+              {deductionRows.length === 0 ? (
+                <p className="text-xs text-slate-500 py-3 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-lg">
+                  No deductions — 100% of deposit will be refunded to tenant.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {deductionRows.map((row, idx) => (
+                    <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                      <select
+                        aria-label="Deduction category"
+                        value={row.category}
+                        onChange={(e) =>
+                          setDeductionRows((prev) =>
+                            prev.map((item, i) =>
+                              i === idx
+                                ? { ...item, category: e.target.value as DepositDeductionCategory }
+                                : item
+                            )
+                          )
+                        }
+                        className="col-span-3 px-2 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      >
+                        <option value="DAMAGE">Damage</option>
+                        <option value="CLEANING">Cleaning</option>
+                        <option value="UNPAID_RENT">Unpaid Rent</option>
+                        <option value="UTILITIES">Utilities</option>
+                        <option value="OTHER">Other</option>
+                      </select>
+                      <input
+                        aria-label="Deduction description"
+                        placeholder="Description *"
+                        value={row.description}
+                        onChange={(e) =>
+                          setDeductionRows((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, description: e.target.value } : item
+                            )
+                          )
+                        }
+                        className="col-span-5 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      />
+                      <input
+                        aria-label="Deduction amount"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={row.amountMajor}
+                        onChange={(e) =>
+                          setDeductionRows((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, amountMajor: e.target.value } : item
+                            )
+                          )
+                        }
+                        className="col-span-3 px-2.5 py-1.5 text-xs text-right rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        aria-label="Remove deduction"
+                        onClick={() =>
+                          setDeductionRows((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="col-span-1 p-1.5 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {builderRefundMinor < 0 && (
+              <p className="text-xs font-semibold text-red-600 dark:text-red-400">
+                Total deductions cannot exceed the deposit held ({formatMoney(depositHeldMinor, currency, locale)}).
+              </p>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setSettlementOpen(false)}
+                className="px-4 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={builderRefundMinor < 0}
+                onClick={() => handleSaveSettlementDraft(false)}
+                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 disabled:opacity-50"
+              >
+                Save Draft
+              </button>
+              <button
+                type="button"
+                disabled={builderRefundMinor < 0}
+                onClick={() => handleSaveSettlementDraft(true)}
+                className="px-4 py-2 text-sm font-semibold rounded-lg brand-bg disabled:opacity-50"
+              >
+                Complete Settlement
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

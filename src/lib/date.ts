@@ -9,6 +9,10 @@ export function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+export function currentYearMonth(): string {
+  return todayIsoDate().slice(0, 7);
+}
+
 export function parseIsoDateUTC(isoDate: string): Date {
   const [y, m, d] = isoDate.slice(0, 10).split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d));

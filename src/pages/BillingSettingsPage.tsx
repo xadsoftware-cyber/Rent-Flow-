@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Calculator, Percent, Save } from 'lucide-react';
-import type { BillingSettings, PaymentMethod } from '@/src/domain/types';
+import type { BillingSettings, CollectionPolicy, PaymentMethod } from '@/src/domain/types';
+import { DEFAULT_COLLECTION_POLICY } from '@/src/lib/invoiceStatus';
 import { formatMoney, fromMinorUnits, toMinorUnits } from '@/src/lib/money';
 import { billingService } from '@/src/services/billingService';
 import { useAppStore } from '@/src/store/useAppStore';
+import { useT } from '@/src/i18n/translations';
 
 const ALL_METHODS: Array<{ value: PaymentMethod; label: string }> = [
   { value: 'CARD', label: 'Card (MockPay Checkout)' },
@@ -39,8 +41,10 @@ export function BillingSettingsPage() {
     'CASH',
     'CHEQUE',
   ]);
+  const { t } = useT();
   const [bounceFeeMajor, setBounceFeeMajor] = useState('500');
   const [dualApprovalMajor, setDualApprovalMajor] = useState('2500');
+  const [collectionPolicy, setCollectionPolicy] = useState<CollectionPolicy>(DEFAULT_COLLECTION_POLICY);
 
   // Live preview calculator state
   const [previewInvoiceMajor, setPreviewInvoiceMajor] = useState('5000');
@@ -61,6 +65,7 @@ export function BillingSettingsPage() {
     setEnabledMethods(s.enabledPaymentMethods);
     setBounceFeeMajor(String(fromMinorUnits(s.chequeBounceFeeMinor, currency)));
     setDualApprovalMajor(String(fromMinorUnits(s.refundWaiveAdminThresholdMinor, currency)));
+    setCollectionPolicy(s.collectionPolicy ?? DEFAULT_COLLECTION_POLICY);
   }, [currentUser, currentOrganization?.id, currency]);
 
   if (!currentUser) return null;
@@ -107,6 +112,7 @@ export function BillingSettingsPage() {
         chequeBounceFeeMinor: toMinorUnits(bounceFeeMajor, currency),
         lateFeeIncomeSharedWithOwner: lateFeeShared,
         refundWaiveAdminThresholdMinor: toMinorUnits(dualApprovalMajor, currency),
+        collectionPolicy,
       };
 
       billingService.updateBillingSettings(currentUser, payload);
@@ -385,6 +391,91 @@ export function BillingSettingsPage() {
                 Building Managers cannot refund or waive amounts above this limit (Agency Admin
                 required).
               </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Collection Escalation Policy */}
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+          <h2 className="text-base font-display font-semibold">
+            {t('billing.collectionPolicyTitle', 'AI Collection Escalation Policy')}
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label htmlFor="cp-friendly" className="block text-xs font-medium mb-1">
+                {t('billing.collectionFriendlyDays', 'Friendly Reminder (Days After Due)')}
+              </label>
+              <input
+                id="cp-friendly"
+                type="number"
+                min="1"
+                max="30"
+                value={collectionPolicy.friendlyDaysAfterDue}
+                onChange={(e) =>
+                  setCollectionPolicy((p) => ({
+                    ...p,
+                    friendlyDaysAfterDue: Math.max(1, Number(e.target.value) || 1),
+                  }))
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor="cp-firm" className="block text-xs font-medium mb-1">
+                {t('billing.collectionFirmDays', 'Firm Reminder (Days After Due)')}
+              </label>
+              <input
+                id="cp-firm"
+                type="number"
+                min="2"
+                max="60"
+                value={collectionPolicy.firmDaysAfterDue}
+                onChange={(e) =>
+                  setCollectionPolicy((p) => ({
+                    ...p,
+                    firmDaysAfterDue: Math.max(2, Number(e.target.value) || 7),
+                  }))
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor="cp-final" className="block text-xs font-medium mb-1">
+                {t('billing.collectionFinalDays', 'Final Notice (Days After Due)')}
+              </label>
+              <input
+                id="cp-final"
+                type="number"
+                min="3"
+                max="120"
+                value={collectionPolicy.finalNoticeDaysAfterDue}
+                onChange={(e) =>
+                  setCollectionPolicy((p) => ({
+                    ...p,
+                    finalNoticeDaysAfterDue: Math.max(3, Number(e.target.value) || 21),
+                  }))
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor="cp-cooldown" className="block text-xs font-medium mb-1">
+                {t('billing.collectionCooldownDays', 'Message Cooldown (Days)')}
+              </label>
+              <input
+                id="cp-cooldown"
+                type="number"
+                min="1"
+                max="30"
+                value={collectionPolicy.cooldownDays}
+                onChange={(e) =>
+                  setCollectionPolicy((p) => ({
+                    ...p,
+                    cooldownDays: Math.max(1, Number(e.target.value) || 7),
+                  }))
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 tabular-nums"
+              />
             </div>
           </div>
         </section>

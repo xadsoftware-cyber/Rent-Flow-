@@ -2,7 +2,7 @@
  * Authentication, session hydration, password reset, and invite acceptance service.
  * Enforces organization suspension checks and binds active repository tenant scope.
  */
-import type { Organization, User } from '@/src/domain/types';
+import type { LanguageCode, Organization, User } from '@/src/domain/types';
 import { AuthorizationError, ValidationError } from '@/src/lib/errors';
 import { hashPassword, verifyPassword } from '@/src/lib/hash';
 import { generateId, generateToken } from '@/src/lib/id';
@@ -131,6 +131,13 @@ export const authService = {
   logout(): void {
     writeSession(null);
     setActiveTenantOrganizationId(null);
+  },
+
+  updateUserLocalePreferences(actor: User, patch: { language?: LanguageCode }): User {
+    if (patch.language !== 'en' && patch.language !== 'ar') {
+      return actor;
+    }
+    return userRepository.update(actor.id, { language: patch.language }, actor.organizationId);
   },
 
   requestPasswordReset(email: string): { token: string; resetPath: string; email: string } {

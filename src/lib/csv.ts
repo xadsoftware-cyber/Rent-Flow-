@@ -9,10 +9,15 @@ function escapeCsvCell(value: unknown): string {
   return str;
 }
 
+export function formatCsvDecimal(minorAmount: number, minorDecimals = 2): string {
+  const factor = Math.pow(10, minorDecimals);
+  return (minorAmount / factor).toFixed(minorDecimals);
+}
+
 export function buildCsv(headers: string[], rows: Array<Array<unknown>>): string {
   const headerLine = headers.map(escapeCsvCell).join(',');
   const dataLines = rows.map((row) => row.map(escapeCsvCell).join(','));
-  return [headerLine, ...dataLines].join('\r\n');
+  return '\uFEFF' + [headerLine, ...dataLines].join('\r\n');
 }
 
 export function downloadTextFile(
@@ -32,5 +37,6 @@ export function downloadTextFile(
 }
 
 export function downloadCsv(filename: string, csvContent: string): void {
-  downloadTextFile(filename, csvContent, 'text/csv;charset=utf-8;');
+  const withBom = csvContent.startsWith('\uFEFF') ? csvContent : `\uFEFF${csvContent}`;
+  downloadTextFile(filename, withBom, 'text/csv;charset=utf-8;');
 }

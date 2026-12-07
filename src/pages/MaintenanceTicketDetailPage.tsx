@@ -354,7 +354,7 @@ export function MaintenanceTicketDetailPage() {
       const oMin = toMinorUnits(otherMajor || '0', currency);
       const totalMin = lMin + mMin + oMin;
 
-      maintenanceService.completeVendorJob(currentUser, activeJob.id, {
+      const res = maintenanceService.completeVendorJob(currentUser, activeJob.id, {
         afterPhotos,
         costBreakdown: { labourMinor: lMin, materialsMinor: mMin, otherMinor: oMin },
         finalCostMinor: totalMin,
@@ -365,10 +365,19 @@ export function MaintenanceTicketDetailPage() {
       setInvoiceFile(null);
       setJobNotes('');
       bumpDataVersion();
-      addToast({
-        title: 'Job completed & ledger posted',
-        variant: 'success',
-      });
+      addToast(
+        res.overrunApprovalRequired
+          ? {
+              title: 'Cost overrun — owner approval requested',
+              description:
+                'Final cost exceeds approved overrun limit. Re-submit completion once approved.',
+              variant: 'warning',
+            }
+          : {
+              title: 'Job completed & ledger posted',
+              variant: 'success',
+            }
+      );
     } catch (err) {
       addToast({
         title: 'Completion failed',
@@ -574,20 +583,48 @@ export function MaintenanceTicketDetailPage() {
                 Triage, Estimate &amp; Responsibility
               </h2>
               {ticket.triage && (
-                <span className="text-xs text-slate-500">
-                  Rule-Based Engine:{' '}
-                  <strong className="text-slate-700 dark:text-slate-200">
-                    {ticket.triage.suggestedCategory} / {ticket.triage.suggestedUrgency}
-                  </strong>{' '}
-                  ({ticket.triage.accepted ? 'Accepted' : 'Overridden'})
-                </span>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                  <span
+                    className={`px-2 py-0.5 rounded font-semibold ${
+                      ticket.triage.provider === 'GEMINI'
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200'
+                    }`}
+                  >
+                    {ticket.triage.provider === 'GEMINI' ? 'Gemini AI' : 'AI offline, using rules'}
+                  </span>
+                  <span>
+                    <strong className="text-slate-700 dark:text-slate-200">
+                      {ticket.triage.suggestedCategory} / {ticket.triage.suggestedUrgency}
+                    </strong>
+                    {ticket.triage.suggestedTrade ? ` · Trade: ${ticket.triage.suggestedTrade}` : ''} ·{' '}
+                    ({ticket.triage.accepted ? 'Accepted' : 'Overridden'})
+                  </span>
+                </div>
               )}
             </div>
+
+            {ticket.triage && (ticket.triage.reasoning || ticket.triage.clarifyingQuestion) && (
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs space-y-1">
+                {ticket.triage.reasoning && (
+                  <p className="text-slate-600 dark:text-slate-300">
+                    <strong>Why?</strong> {ticket.triage.reasoning}
+                  </p>
+                )}
+                {ticket.triage.clarifyingQuestion && (
+                  <p className="text-amber-700 dark:text-amber-300">
+                    <strong>Clarifying Question:</strong> {ticket.triage.clarifyingQuestion}
+                  </p>
+                )}
+              </div>
+            )}
 
             {ticket.triage?.safetyRisk && (
               <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
                 <ShieldAlert className="w-4 h-4 shrink-0" />
-                Safety keyword triggered during intake triage.
+                <span>
+                  {ticket.triage.safetyReason || 'Safety keyword or hazard detected during intake triage.'}
+                </span>
               </div>
             )}
 

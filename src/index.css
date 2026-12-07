@@ -25,6 +25,15 @@
   code, pre, .font-mono {
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
+
+  [dir="rtl"] body,
+  [dir="rtl"] h1,
+  [dir="rtl"] h2,
+  [dir="rtl"] h3,
+  [dir="rtl"] h4,
+  [dir="rtl"] .font-display {
+    font-family: 'Noto Sans Arabic', 'DM Sans', 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
 }
 
 .tabular-nums {
@@ -99,6 +108,11 @@
     padding: 0 !important;
     background: #ffffff !important;
     color: #0f172a !important;
+  }
+
+  [dir="rtl"] .print-sheet {
+    direction: rtl;
+    text-align: start;
   }
 }
 

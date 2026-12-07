@@ -9,7 +9,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import type { TicketCategory, TicketLocation, TicketUrgency } from '@/src/domain/types';
 import { compressMaintenancePhoto } from '@/src/lib/imageCompression';
 import {
@@ -41,7 +41,14 @@ const TIME_SLOTS = [
 
 export function PortalReportIssuePage() {
   const navigate = useNavigate();
+  const routerLocation = useLocation();
+  const prefillDraft = (
+    routerLocation.state as {
+      prefillDraft?: { title?: string; description?: string; category?: TicketCategory };
+    } | null
+  )?.prefillDraft;
   const currentUser = useAppStore((s) => s.currentUser);
+  const language = useAppStore((s) => s.language);
   const dataVersion = useAppStore((s) => s.dataVersion);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
   const addToast = useAppStore((s) => s.addToast);
@@ -58,9 +65,9 @@ export function PortalReportIssuePage() {
   const leaseUnits = tenantData?.leaseUnits ?? [];
   const [unitId, setUnitId] = useState(leaseUnits[0]?.unitId ?? '');
   const [location, setLocation] = useState<TicketLocation>('inside unit');
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [category, setCategory] = useState<TicketCategory>('PLUMBING');
+  const [title, setTitle] = useState(prefillDraft?.title ?? '');
+  const [description, setDescription] = useState(prefillDraft?.description ?? '');
+  const [category, setCategory] = useState<TicketCategory>(prefillDraft?.category ?? 'PLUMBING');
   const [urgency, setUrgency] = useState<TicketUrgency>('MEDIUM');
   const [preferredTimeSlots, setPreferredTimeSlots] = useState<string[]>([TIME_SLOTS[0]]);
   const [permissionToEnter, setPermissionToEnter] = useState(true);
@@ -74,8 +81,11 @@ export function PortalReportIssuePage() {
   }
 
   useEffect(() => {
-    if (!currentUser || (!title.trim() && !description.trim())) {
-      setSuggestion(null);
+    const combinedLen = (title + description).trim().length;
+    if (!currentUser || (combinedLen < 20 && photos.length === 0)) {
+      if (!title.trim() && !description.trim() && photos.length === 0) {
+        setSuggestion(null);
+      }
       return;
     }
     const timer = window.setTimeout(async () => {
@@ -83,6 +93,8 @@ export function PortalReportIssuePage() {
         const res = await maintenanceService.suggestTriage(currentUser, {
           title,
           description,
+          photos: photos.slice(0, 3).map((p) => p.dataUrl),
+          language,
         });
         setSuggestion(res);
       } catch {
@@ -90,7 +102,7 @@ export function PortalReportIssuePage() {
       }
     }, 600);
     return () => window.clearTimeout(timer);
-  }, [currentUser, title, description]);
+  }, [currentUser, title, description, photos, language]);
 
   const recentDuplicates = useMemo(() => {
     if (!currentUser || location !== 'inside unit' || !unitId) return [];
@@ -200,7 +212,7 @@ export function PortalReportIssuePage() {
           to="/portal"
           className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white"
         >
-          <ArrowLeft className="w-3.5 h-3.5" />
+          <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
           Back to Tenant Portal
         </Link>
         <h1 className="text-2xl font-display font-bold tracking-tight mt-2 flex items-center gap-2">
@@ -219,12 +231,15 @@ export function PortalReportIssuePage() {
             <ShieldAlert className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
             <div className="space-y-1 text-sm">
               <p className="font-bold">Potential Safety Hazard Detected</p>
+              {suggestion.safetyReason && (
+                <p className="text-xs font-medium">{suggestion.safetyReason}</p>
+              )}
               <p className="text-xs leading-relaxed">
                 If you smell gas, see sparks/smoke, or face active flooding, evacuate to safety and
                 call 24/7 Emergency Dispatch immediately at{' '}
                 <a href={`tel:${tenantData.emergencyPhone}`} className="underline font-bold">
-                  <PhoneCall className="w-3.5 h-3.5 inline mr-1" />
-                  {tenantData.emergencyPhone}
+                  <PhoneCall className="w-3.5 h-3.5 inline me-1" />
+                  <bdi dir="ltr">{tenantData.emergencyPhone}</bdi>
                 </a>
                 .
               </p>
@@ -335,27 +350,50 @@ export function PortalReportIssuePage() {
         </div>
 
         {suggestion && (
-          <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-start gap-2">
-              <Sparkles className="w-4 h-4 brand-text shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold">
-                  Suggested Category &amp; Urgency: {suggestion.suggestedCategory} ·{' '}
-                  {suggestion.suggestedUrgency}
-                </p>
-                <p className="text-slate-600 dark:text-slate-300">{suggestion.summary}</p>
+          <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <Sparkles className="w-4 h-4 brand-text shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-semibold">
+                      Suggested: {suggestion.suggestedCategory} · {suggestion.suggestedUrgency} · Trade:{' '}
+                      {suggestion.suggestedTrade}
+                    </p>
+                    {suggestion.source === 'RULES' ? (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200 text-[10px] font-semibold">
+                        AI offline, using rules
+                      </span>
+                    ) : (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-200 text-[10px] font-semibold">
+                        Gemini AI ({Math.round(suggestion.confidence * 100)}%)
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-300">{suggestion.summary}</p>
+                  {suggestion.reasoning && (
+                    <p className="text-slate-500 dark:text-slate-400">
+                      <strong>Why?</strong> {suggestion.reasoning}
+                    </p>
+                  )}
+                  {suggestion.clarifyingQuestion && (
+                    <p className="text-amber-700 dark:text-amber-300 font-medium">
+                      Tip: {suggestion.clarifyingQuestion}
+                    </p>
+                  )}
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCategory(suggestion.suggestedCategory);
+                  setUrgency(suggestion.suggestedUrgency);
+                }}
+                className="px-2.5 py-1 font-semibold rounded border border-slate-300 dark:border-slate-600 hover:bg-white dark:hover:bg-slate-900 shrink-0"
+              >
+                Use Suggestion
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setCategory(suggestion.suggestedCategory);
-                setUrgency(suggestion.suggestedUrgency);
-              }}
-              className="px-2.5 py-1 font-semibold rounded border border-slate-300 dark:border-slate-600 hover:bg-white dark:hover:bg-slate-900"
-            >
-              Use Suggestion
-            </button>
           </div>
         )}
 
@@ -468,7 +506,7 @@ export function PortalReportIssuePage() {
                     type="button"
                     onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
                     aria-label={`Remove ${p.name}`}
-                    className="absolute top-1 right-1 bg-slate-900/80 text-white rounded p-0.5"
+                    className="absolute top-1 end-1 bg-slate-900/80 text-white rounded p-0.5"
                   >
                     <X className="w-3 h-3" />
                   </button>

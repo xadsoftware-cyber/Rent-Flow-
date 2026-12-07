@@ -7,13 +7,17 @@
 import type {
   CostResponsibility,
   CurrencyCode,
+  DepositSettlement,
   Invoice,
   LedgerAccount,
   LedgerEntry,
   LedgerRefType,
   MaintenanceTicket,
   Organization,
+  OwnerAdjustmentType,
+  Ownership,
   Payment,
+  Payout,
   User,
   VendorJob,
 } from '@/src/domain/types';
@@ -24,6 +28,7 @@ import { generateId } from '@/src/lib/id';
 import { getOrgBillingSettings } from '@/src/lib/invoiceStatus';
 import { fromMinorUnits } from '@/src/lib/money';
 import {
+  accountingPeriodRepository,
   invoiceRepository,
   ledgerRepository,
   organizationRepository,
@@ -119,9 +124,86 @@ function getCreditAccountForInvoice(type: Invoice['type']): LedgerAccount {
   }
 }
 
+function nextYearMonth(ym: string): string {
+  const [yStr, mStr] = ym.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  if (m === 12) return `${y + 1}-01`;
+  return `${y}-${String(m + 1).padStart(2, '0')}`;
+}
+
+function monthEndIso(ym: string): string {
+  const [yStr, mStr] = ym.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${ym}-${String(lastDay).padStart(2, '0')}`;
+}
+
+function resolveOpenPostingDate(
+  organizationId: string,
+  requestedDate: string
+): { postDate: string; originalDate?: string; rerouteNote?: string } {
+  const reqMonth = requestedDate.slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(reqMonth)) {
+    return { postDate: requestedDate };
+  }
+  const period = accountingPeriodRepository.findByMonth(reqMonth, organizationId);
+  if (!period || period.status !== 'CLOSED') {
+    return { postDate: requestedDate };
+  }
+
+  const allPeriods = accountingPeriodRepository.findAll(organizationId);
+  const openAfter = allPeriods
+    .filter((p) => p.status === 'OPEN' && p.periodMonth > reqMonth)
+    .sort((a, b) => a.periodMonth.localeCompare(b.periodMonth));
+
+  let targetMonth: string;
+  if (openAfter.length > 0) {
+    targetMonth = openAfter[0].periodMonth;
+  } else {
+    let candidate = nextYearMonth(reqMonth);
+    while (true) {
+      const existing = accountingPeriodRepository.findByMonth(candidate, organizationId);
+      if (!existing) {
+        accountingPeriodRepository.upsert(
+          {
+            id: generateId('prd'),
+            organizationId,
+            periodMonth: candidate,
+            startDate: `${candidate}-01`,
+            endDate: monthEndIso(candidate),
+            status: 'OPEN',
+          },
+          organizationId
+        );
+        targetMonth = candidate;
+        break;
+      }
+      if (existing.status === 'OPEN') {
+        targetMonth = candidate;
+        break;
+      }
+      candidate = nextYearMonth(candidate);
+    }
+  }
+
+  return {
+    postDate: `${targetMonth}-01`,
+    originalDate: requestedDate,
+    rerouteNote: ` [Orig date ${requestedDate}, rerouted from closed period ${reqMonth}]`,
+  };
+}
+
 export const ledgerService = {
+  wasRerouted(entries: LedgerEntry[]): boolean {
+    return entries.some((e) => Boolean(e.originalDate));
+  },
+
   /**
    * Appends one atomic double-entry transaction.
+   * Enforces accounting period lock (automatically rerouting entries dated in CLOSED
+   * periods to the first day of the earliest OPEN period with originalDate recorded).
    * Throws ValidationError (and rolls back runAtomically) if debits != credits
    * or if any entry contains non-integer / negative / invalid amounts.
    */
@@ -164,20 +246,22 @@ export const ledgerService = {
     }
 
     return runAtomically(() => {
+      const resolved = resolveOpenPostingDate(input.organizationId, input.date);
       const txId = input.transactionId ?? generateId('txn');
       const nowIso = new Date().toISOString();
       const entries: LedgerEntry[] = input.drafts.map((d) => ({
         id: generateId('ldg'),
         organizationId: input.organizationId,
         transactionId: txId,
-        date: input.date,
+        date: resolved.postDate,
+        originalDate: resolved.originalDate,
         account: d.account,
         debitMinor: d.debitMinor,
         creditMinor: d.creditMinor,
         ownerId: d.ownerId,
         refType: input.refType,
         refId: input.refId,
-        memo: d.memo,
+        memo: resolved.rerouteNote ? `${d.memo}${resolved.rerouteNote}` : d.memo,
         reversalOfEntryId: d.reversalOfEntryId,
         createdAt: nowIso,
       }));
@@ -759,6 +843,295 @@ export const ledgerService = {
     _costResponsibility: CostResponsibility
   ): LedgerAccount {
     return 'MAINTENANCE_EXPENSE';
+  },
+
+  /**
+   * Returns net OWNER_PAYABLE balance (credits - debits) for an owner, optionally up to asOfDate (inclusive).
+   */
+  getOwnerPayableBalanceMinor(
+    organizationId: string,
+    ownerId: string,
+    asOfDate?: string
+  ): number {
+    const entries = ledgerRepository.findAll(organizationId);
+    let balance = 0;
+    for (const e of entries) {
+      if (e.account !== 'OWNER_PAYABLE' || e.ownerId !== ownerId) continue;
+      if (asOfDate && e.date > asOfDate) continue;
+      balance += e.creditMinor - e.debitMinor;
+    }
+    return balance;
+  },
+
+  getAccountBalanceSummary(
+    organizationId: string,
+    account: LedgerAccount,
+    asOfDate?: string
+  ): {
+    debitMinor: number;
+    creditMinor: number;
+    debitMinusCreditMinor: number;
+    creditMinusDebitMinor: number;
+  } {
+    const entries = ledgerRepository.findAll(organizationId);
+    let debitMinor = 0;
+    let creditMinor = 0;
+    for (const e of entries) {
+      if (e.account !== account) continue;
+      if (asOfDate && e.date > asOfDate) continue;
+      debitMinor += e.debitMinor;
+      creditMinor += e.creditMinor;
+    }
+    return {
+      debitMinor,
+      creditMinor,
+      debitMinusCreditMinor: debitMinor - creditMinor,
+      creditMinusDebitMinor: creditMinor - debitMinor,
+    };
+  },
+
+  postOwnerAdjustment(input: {
+    organizationId: string;
+    adjustmentId: string;
+    ownerId: string;
+    type: OwnerAdjustmentType;
+    amountMinor: number;
+    date: string;
+    reason: string;
+    reference: string;
+  }): LedgerEntry[] {
+    if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0) {
+      throw new ValidationError('Adjustment amount must be a positive whole minor-unit integer.');
+    }
+    const existing = ledgerRepository.findByRef(
+      'OWNER_ADJUSTMENT',
+      input.adjustmentId,
+      input.organizationId
+    );
+    if (existing.length > 0) return existing;
+
+    const memo = `Owner adjustment (${input.reference}): ${input.reason}`;
+    let drafts: LedgerEntryDraft[];
+
+    if (input.type === 'CREDIT_OWNER') {
+      drafts = [
+        {
+          account: 'AGENCY_COMMISSION',
+          debitMinor: input.amountMinor,
+          creditMinor: 0,
+          memo,
+        },
+        {
+          account: 'OWNER_PAYABLE',
+          debitMinor: 0,
+          creditMinor: input.amountMinor,
+          ownerId: input.ownerId,
+          memo,
+        },
+      ];
+    } else if (input.type === 'CHARGE_OWNER') {
+      drafts = [
+        {
+          account: 'OWNER_PAYABLE',
+          debitMinor: input.amountMinor,
+          creditMinor: 0,
+          ownerId: input.ownerId,
+          memo,
+        },
+        {
+          account: 'AGENCY_COMMISSION',
+          debitMinor: 0,
+          creditMinor: input.amountMinor,
+          memo,
+        },
+      ];
+    } else {
+      // OWNER_CONTRIBUTION
+      drafts = [
+        {
+          account: 'CASH',
+          debitMinor: input.amountMinor,
+          creditMinor: 0,
+          memo,
+        },
+        {
+          account: 'OWNER_PAYABLE',
+          debitMinor: 0,
+          creditMinor: input.amountMinor,
+          ownerId: input.ownerId,
+          memo,
+        },
+      ];
+    }
+
+    return this.postTransaction({
+      organizationId: input.organizationId,
+      date: input.date,
+      refType: 'OWNER_ADJUSTMENT',
+      refId: input.adjustmentId,
+      drafts,
+    });
+  },
+
+  postPayoutPaid(input: {
+    organizationId: string;
+    payout: Payout;
+    date: string;
+  }): LedgerEntry[] {
+    if (input.payout.amountMinor <= 0) {
+      throw new ValidationError('Payout amount must be greater than zero.');
+    }
+    const allOrgEntries = ledgerRepository.findAll(input.organizationId);
+    const reversedIds = new Set(
+      allOrgEntries.map((e) => e.reversalOfEntryId).filter((id): id is string => Boolean(id))
+    );
+    const active = ledgerRepository
+      .findByRef('OWNER_PAYOUT', input.payout.id, input.organizationId)
+      .filter((e) => !e.reversalOfEntryId && !reversedIds.has(e.id));
+    if (active.length > 0) {
+      return active;
+    }
+
+    return this.postTransaction({
+      organizationId: input.organizationId,
+      date: input.date,
+      refType: 'OWNER_PAYOUT',
+      refId: input.payout.id,
+      drafts: [
+        {
+          account: 'OWNER_PAYABLE',
+          debitMinor: input.payout.amountMinor,
+          creditMinor: 0,
+          ownerId: input.payout.ownerId,
+          memo: `Owner payout (${input.payout.reference}, ${input.payout.method})`,
+        },
+        {
+          account: 'CASH',
+          debitMinor: 0,
+          creditMinor: input.payout.amountMinor,
+          memo: `Cash paid to owner (${input.payout.reference})`,
+        },
+      ],
+    });
+  },
+
+  postPayoutReversed(input: {
+    organizationId: string;
+    payout: Payout;
+    reason: string;
+    date: string;
+  }): LedgerEntry[] {
+    const allOrgEntries = ledgerRepository.findAll(input.organizationId);
+    const reversedIds = new Set(
+      allOrgEntries.map((e) => e.reversalOfEntryId).filter((id): id is string => Boolean(id))
+    );
+    const active = ledgerRepository
+      .findByRef('OWNER_PAYOUT', input.payout.id, input.organizationId)
+      .filter((e) => !e.reversalOfEntryId && !reversedIds.has(e.id));
+    if (active.length === 0) {
+      return [];
+    }
+
+    const drafts: LedgerEntryDraft[] = active.map((orig) => ({
+      account: orig.account,
+      debitMinor: orig.creditMinor,
+      creditMinor: orig.debitMinor,
+      ownerId: orig.ownerId,
+      memo: `Reversed payout (${input.payout.reference}): ${input.reason}`,
+      reversalOfEntryId: orig.id,
+    }));
+
+    return this.postTransaction({
+      organizationId: input.organizationId,
+      date: input.date,
+      refType: 'OWNER_PAYOUT',
+      refId: input.payout.id,
+      drafts,
+    });
+  },
+
+  postDepositSettlement(input: {
+    organizationId: string;
+    settlement: DepositSettlement;
+    unitOwners: Ownership[];
+    leaseNumber?: string;
+    tenantName?: string;
+  }): LedgerEntry[] {
+    const { settlement, unitOwners } = input;
+    if (settlement.depositHeldMinor <= 0) {
+      return [];
+    }
+    if (
+      settlement.refundMinor + settlement.totalDeductionsMinor !==
+      settlement.depositHeldMinor
+    ) {
+      throw new ValidationError(
+        'Deposit settlement must satisfy refund + deductions === depositHeld.'
+      );
+    }
+
+    const existing = ledgerRepository
+      .findByRef('DEPOSIT_SETTLEMENT', settlement.id, input.organizationId)
+      .filter((e) => !e.reversalOfEntryId);
+    if (existing.length > 0) {
+      return existing;
+    }
+
+    const label = input.leaseNumber ? `Lease ${input.leaseNumber}` : `Lease ${settlement.leaseId}`;
+    const drafts: LedgerEntryDraft[] = [
+      {
+        account: 'DEPOSITS_HELD',
+        debitMinor: settlement.depositHeldMinor,
+        creditMinor: 0,
+        memo: `Settle security deposit for ${label}`,
+      },
+    ];
+
+    if (settlement.refundMinor > 0) {
+      drafts.push({
+        account: 'CASH',
+        debitMinor: 0,
+        creditMinor: settlement.refundMinor,
+        memo: `Deposit refund to tenant${input.tenantName ? ` (${input.tenantName})` : ''} for ${label}`,
+      });
+    }
+
+    if (settlement.totalDeductionsMinor > 0) {
+      if (unitOwners.length === 0) {
+        drafts.push({
+          account: 'OWNER_PAYABLE',
+          debitMinor: 0,
+          creditMinor: settlement.totalDeductionsMinor,
+          memo: `Deposit deductions retained (unassigned owner) for ${label}`,
+        });
+      } else {
+        let allocated = 0;
+        unitOwners.forEach((ownership, idx) => {
+          const isLast = idx === unitOwners.length - 1;
+          const shareMinor = isLast
+            ? settlement.totalDeductionsMinor - allocated
+            : Math.round((settlement.totalDeductionsMinor * ownership.sharePercent) / 100);
+          allocated += shareMinor;
+          if (shareMinor > 0) {
+            drafts.push({
+              account: 'OWNER_PAYABLE',
+              debitMinor: 0,
+              creditMinor: shareMinor,
+              ownerId: ownership.ownerId,
+              memo: `Deposit deduction credit (${ownership.sharePercent}% share, no commission) for ${label}`,
+            });
+          }
+        });
+      }
+    }
+
+    return this.postTransaction({
+      organizationId: input.organizationId,
+      date: settlement.settlementDate,
+      refType: 'DEPOSIT_SETTLEMENT',
+      refId: settlement.id,
+      drafts,
+    });
   },
 
   /**

@@ -4,28 +4,43 @@
  * components never touch browser storage directly.
  */
 import type {
+  AccountingPeriod,
+  AiCallLog,
+  AiFeedback,
+  AiSettings,
   ApprovalRequest,
+  AssistantConversation,
+  AssistantMessage,
   AuditLog,
   Building,
   Cheque,
   CustomFieldDefinition,
+  DepositSettlement,
   Document,
   DomainEvent,
+  ExtractionJob,
   Floor,
   GatewaySession,
+  Insight,
+  IntegrityCheckRun,
   Invite,
   Invoice,
   InvoiceSequence,
   Lease,
   LedgerEntry,
   MaintenanceTicket,
+  MessageDraft,
+  MessageLog,
   Notification,
   NotificationPreference,
   Organization,
+  OwnerAdjustment,
   OwnerProfile,
   Ownership,
+  OwnerStatement,
   PasswordResetToken,
   Payment,
+  Payout,
   ProcessedWebhook,
   Receipt,
   ReceiptSequence,
@@ -82,11 +97,31 @@ export interface RentFlowDatabase {
   approvalRequests: ApprovalRequest[];
   vendorJobs: VendorJob[];
   recurringTasks: RecurringTask[];
+  // Step 5 tables
+  accountingPeriods: AccountingPeriod[];
+  ownerStatements: OwnerStatement[];
+  ownerAdjustments: OwnerAdjustment[];
+  payouts: Payout[];
+  depositSettlements: DepositSettlement[];
+  integrityCheckRuns: IntegrityCheckRun[];
+  // Step 6 tables
+  aiSettings: AiSettings[];
+  aiCallLogs: AiCallLog[];
+  aiFeedbacks: AiFeedback[];
+  extractionJobs: ExtractionJob[];
+  messageDrafts: MessageDraft[];
+  messageLogs: MessageLog[];
+  assistantConversations: AssistantConversation[];
+  assistantMessages: AssistantMessage[];
+  insights: Insight[];
 }
 
 export const DB_STORAGE_KEY = 'rentflow_db_v1';
 export const SESSION_STORAGE_KEY = 'rentflow_session_v1';
 export const THEME_STORAGE_KEY = 'rentflow_theme_v1';
+export const LANG_STORAGE_KEY = 'rentflow_lang_v1';
+export const ARABIC_DIGITS_STORAGE_KEY = 'rentflow_arabic_digits_v1';
+export const CORRUPTION_SIM_STORAGE_KEY = 'rentflow_sim_corruption_v1';
 
 export function readDatabase(): RentFlowDatabase | null {
   try {
@@ -106,6 +141,23 @@ export function writeDatabase(db: RentFlowDatabase): void {
 
 export function clearDatabase(): void {
   window.localStorage.removeItem(DB_STORAGE_KEY);
+  window.localStorage.removeItem(CORRUPTION_SIM_STORAGE_KEY);
+}
+
+export function readSimulatedCorruption(): boolean {
+  try {
+    return window.localStorage.getItem(CORRUPTION_SIM_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function writeSimulatedCorruption(enabled: boolean): void {
+  if (enabled) {
+    window.localStorage.setItem(CORRUPTION_SIM_STORAGE_KEY, 'true');
+  } else {
+    window.localStorage.removeItem(CORRUPTION_SIM_STORAGE_KEY);
+  }
 }
 
 let atomicDepth = 0;
@@ -166,4 +218,29 @@ export function readThemePreference(): 'light' | 'dark' {
 
 export function writeThemePreference(mode: 'light' | 'dark'): void {
   window.localStorage.setItem(THEME_STORAGE_KEY, mode);
+}
+
+export function readLanguagePreference(): 'en' | 'ar' {
+  try {
+    const val = window.localStorage.getItem(LANG_STORAGE_KEY);
+    return val === 'ar' ? 'ar' : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+export function writeLanguagePreference(lang: 'en' | 'ar'): void {
+  window.localStorage.setItem(LANG_STORAGE_KEY, lang);
+}
+
+export function readArabicDigitsPreference(): boolean {
+  try {
+    return window.localStorage.getItem(ARABIC_DIGITS_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function writeArabicDigitsPreference(enabled: boolean): void {
+  window.localStorage.setItem(ARABIC_DIGITS_STORAGE_KEY, enabled ? 'true' : 'false');
 }

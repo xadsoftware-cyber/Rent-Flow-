@@ -4,23 +4,31 @@ import { AppShell } from '@/src/components/AppShell';
 import { ErrorBoundary } from '@/src/components/ErrorBoundary';
 import { ProtectedRoute, RequirePermission } from '@/src/components/RouteGuards';
 import { ToastContainer } from '@/src/components/ToastContainer';
+import { AccountingExportPage } from '@/src/pages/AccountingExportPage';
+import { AccountingPeriodsPage } from '@/src/pages/AccountingPeriodsPage';
 import { AddUnitWizardPage } from '@/src/pages/AddUnitWizardPage';
+import { AiSettingsPage } from '@/src/pages/AiSettingsPage';
 import { AuditLogPage } from '@/src/pages/AuditLogPage';
 import { BillingSettingsPage } from '@/src/pages/BillingSettingsPage';
 import { BuildingDetailPage } from '@/src/pages/BuildingDetailPage';
 import { BuildingsListPage } from '@/src/pages/BuildingsListPage';
 import { BulkAddUnitsPage } from '@/src/pages/BulkAddUnitsPage';
 import { ChequesRegisterPage } from '@/src/pages/ChequesRegisterPage';
+import { CollectionsPage } from '@/src/pages/CollectionsPage';
 import { CreateLeaseWizardPage } from '@/src/pages/CreateLeaseWizardPage';
 import { CustomFieldsPage } from '@/src/pages/CustomFieldsPage';
 import { DashboardPage } from '@/src/pages/DashboardPage';
+import { DataExportSettingsPage } from '@/src/pages/DataExportSettingsPage';
 import { DocsPage } from '@/src/pages/DocsPage';
 import { EventLogPage } from '@/src/pages/EventLogPage';
 import { ForgotPasswordPage } from '@/src/pages/ForgotPasswordPage';
+import { InsightsPage } from '@/src/pages/InsightsPage';
+import { IntegrityPage } from '@/src/pages/IntegrityPage';
 import { InviteAcceptPage } from '@/src/pages/InviteAcceptPage';
 import { InvoiceDetailPage } from '@/src/pages/InvoiceDetailPage';
 import { InvoicesListPage } from '@/src/pages/InvoicesListPage';
 import { LeaseDetailPage } from '@/src/pages/LeaseDetailPage';
+import { LeaseExtractionPage } from '@/src/pages/LeaseExtractionPage';
 import { LeasesListPage } from '@/src/pages/LeasesListPage';
 import { LedgerPage } from '@/src/pages/LedgerPage';
 import { LoginPage } from '@/src/pages/LoginPage';
@@ -33,12 +41,16 @@ import { OwnerDetailPage } from '@/src/pages/OwnerDetailPage';
 import { OwnersListPage } from '@/src/pages/OwnersListPage';
 import { PaymentResultPage } from '@/src/pages/PaymentResultPage';
 import { PaymentsListPage } from '@/src/pages/PaymentsListPage';
+import { PayoutsPage } from '@/src/pages/PayoutsPage';
 import { PortalHomePage } from '@/src/pages/PortalHomePage';
 import { PortalReportIssuePage } from '@/src/pages/PortalReportIssuePage';
 import { PortalRequestDetailPage } from '@/src/pages/PortalRequestDetailPage';
 import { RecurringMaintenancePage } from '@/src/pages/RecurringMaintenancePage';
+import { ReportsPage } from '@/src/pages/ReportsPage';
 import { ResetPasswordPage } from '@/src/pages/ResetPasswordPage';
 import { SchedulerPage } from '@/src/pages/SchedulerPage';
+import { StatementDetailPage } from '@/src/pages/StatementDetailPage';
+import { StatementsListPage } from '@/src/pages/StatementsListPage';
 import { SuperAdminOrganizationsPage } from '@/src/pages/SuperAdminOrganizationsPage';
 import { TenantDetailPage } from '@/src/pages/TenantDetailPage';
 import { TenantsListPage } from '@/src/pages/TenantsListPage';
@@ -247,6 +259,17 @@ export default function App() {
           />
 
           <Route
+            path="/leases/extract"
+            element={
+              <ShellPage>
+                <RequirePermission action="create" resource="lease_extraction">
+                  <LeaseExtractionPage />
+                </RequirePermission>
+              </ShellPage>
+            }
+          />
+
+          <Route
             path="/leases/:id"
             element={
               <ShellPage>
@@ -401,6 +424,39 @@ export default function App() {
           />
 
           <Route
+            path="/settings/ai"
+            element={
+              <ShellPage>
+                <RequirePermission action="view" resource="ai_settings">
+                  <AiSettingsPage />
+                </RequirePermission>
+              </ShellPage>
+            }
+          />
+
+          <Route
+            path="/collections"
+            element={
+              <ShellPage>
+                <RequirePermission action="view" resource="collection_agent">
+                  <CollectionsPage />
+                </RequirePermission>
+              </ShellPage>
+            }
+          />
+
+          <Route
+            path="/insights"
+            element={
+              <ShellPage>
+                <RequirePermission action="view" resource="insight">
+                  <InsightsPage />
+                </RequirePermission>
+              </ShellPage>
+            }
+          />
+
+          <Route
             path="/billing/invoices"
             element={
               <ShellPage>
@@ -472,6 +528,114 @@ export default function App() {
               <ShellPage>
                 <RequirePermission action="view" resource="maintenance_report">
                   <MaintenanceCostsReportPage />
+                </RequirePermission>
+              </ShellPage>
+            }
+          />
+
+          <Route
+            path="/accounting/periods"
+            element={
+              <ShellPage>
+                <RequirePermission action="view" resource="accounting_period">
+                  <AccountingPeriodsPage />
+                </RequirePermission>
+              </ShellPage>
+            }
+          />
+
+          <Route
+            path="/accounting/integrity"
+            element={
+              <ShellPage>
+                <RequirePermission action="view" resource="integrity_check">
+                  <IntegrityPage />
+                </RequirePermission>
+              </ShellPage>
+            }
+          />
+
+          <Route
+            path="/accounting/export"
+            element={
+              <ShellPage>
+                <RequirePermission action="view" resource="accounting_export">
+                  <AccountingExportPage />
+                </RequirePermission>
+              </ShellPage>
+            }
+          />
+
+          <Route
+            path="/statements"
+            element={
+              <ShellPage>
+                <RequirePermission action="view" resource="statement">
+                  <StatementsListPage />
+                </RequirePermission>
+              </ShellPage>
+            }
+          />
+
+          <Route
+            path="/statements/:id"
+            element={
+              <ShellPage>
+                <StatementDetailPage />
+              </ShellPage>
+            }
+          />
+
+          <Route
+            path="/payouts"
+            element={
+              <ShellPage>
+                <RequirePermission action="view" resource="payout">
+                  <PayoutsPage />
+                </RequirePermission>
+              </ShellPage>
+            }
+          />
+
+          <Route
+            path="/payouts/batch"
+            element={
+              <ShellPage>
+                <RequirePermission action="create" resource="payout">
+                  <PayoutsPage />
+                </RequirePermission>
+              </ShellPage>
+            }
+          />
+
+          <Route
+            path="/reports"
+            element={
+              <ShellPage>
+                <RequirePermission action="view" resource="report">
+                  <ReportsPage />
+                </RequirePermission>
+              </ShellPage>
+            }
+          />
+
+          <Route
+            path="/reports/:reportId"
+            element={
+              <ShellPage>
+                <RequirePermission action="view" resource="report">
+                  <ReportsPage />
+                </RequirePermission>
+              </ShellPage>
+            }
+          />
+
+          <Route
+            path="/settings/data-export"
+            element={
+              <ShellPage>
+                <RequirePermission action="export" resource="data_export">
+                  <DataExportSettingsPage />
                 </RequirePermission>
               </ShellPage>
             }

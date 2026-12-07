@@ -94,6 +94,15 @@ export function LeasesListPage() {
               Export CSV
             </button>
           )}
+          {can(currentUser, 'create', 'lease_extraction') && (
+            <Link
+              to="/leases/extract"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <FileText className="w-4 h-4 brand-text" />
+              Extract from Document
+            </Link>
+          )}
           {can(currentUser, 'create', 'lease') && (
             <Link
               to="/leases/new"

@@ -6,6 +6,7 @@
 import type {
   AuditLog,
   ChequeStatus,
+  IntegrityCheckRun,
   InvoiceType,
   LeaseStatus,
   PaymentMethod,
@@ -19,9 +20,12 @@ import type {
 import { addDaysIso, diffDaysBetween, todayIsoDate } from '@/src/lib/date';
 import {
   chequeRepository,
+  integrityCheckRepository,
   invoiceRepository,
   leaseRepository,
   maintenanceTicketRepository,
+  ownerRepository,
+  ownerStatementRepository,
   paymentRepository,
   receiptRepository,
   tenantRepository,
@@ -30,6 +34,7 @@ import {
 } from '@/src/repositories';
 import { auditService } from './auditService';
 import { buildingService } from './buildingService';
+import { ledgerService } from './ledgerService';
 import { assertCan } from './permissionService';
 import { unitService } from './unitService';
 
@@ -136,6 +141,30 @@ export interface DashboardMaintenanceMetrics {
   }>;
 }
 
+export interface DashboardStep5Metrics {
+  monthlyVacancyLossMinor: number;
+  topOverdueBuildings: Array<{
+    buildingId: string;
+    buildingName: string;
+    overdueCount: number;
+    overdueMinor: number;
+  }>;
+  adminFinancials: {
+    draftStatementsCount: number;
+    payoutsDueOwnerCount: number;
+    payoutsDueMinor: number;
+    latestIntegrityRun: IntegrityCheckRun | null;
+    depositsHeldMinor: number;
+    topProfitableBuildings: Array<{
+      buildingId: string;
+      buildingName: string;
+      collectedMinor: number;
+      maintenanceMinor: number;
+      netOperatingMinor: number;
+    }>;
+  } | null;
+}
+
 export interface DashboardMetrics {
   totalBuildings: number;
   activeBuildings: number;
@@ -169,6 +198,8 @@ export interface DashboardMetrics {
   recentPayments: DashboardRecentPaymentRow[];
   // Step 4 Maintenance metrics
   maintenance: DashboardMaintenanceMetrics;
+  // Step 5 Financial & Analytics metrics
+  step5: DashboardStep5Metrics;
 }
 
 function getLastNMonthKeys(count: number): Array<{ monthKey: string; monthLabel: string }> {
@@ -620,6 +651,101 @@ export const dashboardService = {
       .sort((a, b) => b.completedJobs - a.completedJobs || b.ratingAvg - a.ratingAvg)
       .slice(0, 5);
 
+    // Step 5 Executive Metrics (Building Managers only see operational vacancy/overdue; never admin financials)
+    const monthlyVacancyLossMinor = units
+      .filter((u) => u.status === 'VACANT' || u.status === 'MAINTENANCE')
+      .reduce((s, u) => s + u.baseRentMinor, 0);
+
+    const overdueByBuilding = new Map<
+      string,
+      { buildingName: string; overdueCount: number; overdueMinor: number }
+    >();
+    for (const inv of allInvoices) {
+      if (inv.status !== 'OVERDUE' || inv.balanceMinor <= 0) continue;
+      const u = unitMap.get(inv.unitId);
+      if (!u) continue;
+      const b = buildingMap.get(u.buildingId);
+      const entry = overdueByBuilding.get(u.buildingId) ?? {
+        buildingName: b?.name ?? u.buildingId,
+        overdueCount: 0,
+        overdueMinor: 0,
+      };
+      entry.overdueCount += 1;
+      entry.overdueMinor += inv.balanceMinor;
+      overdueByBuilding.set(u.buildingId, entry);
+    }
+    const topOverdueBuildings = Array.from(overdueByBuilding.entries())
+      .map(([buildingId, v]) => ({ buildingId, ...v }))
+      .sort((a, b) => b.overdueMinor - a.overdueMinor)
+      .slice(0, 5);
+
+    let adminFinancials: DashboardStep5Metrics['adminFinancials'] = null;
+    if (actor.role === 'AGENCY_ADMIN' || actor.role === 'SUPER_ADMIN') {
+      const draftStatementsCount = ownerStatementRepository
+        .findAll(actor.organizationId)
+        .filter((s) => s.status === 'DRAFT').length;
+      const activeOwners = ownerRepository
+        .findAll(actor.organizationId)
+        .filter((o) => o.status === 'ACTIVE');
+      let payoutsDueOwnerCount = 0;
+      let payoutsDueMinor = 0;
+      for (const owner of activeOwners) {
+        const bal = ledgerService.getOwnerPayableBalanceMinor(actor.organizationId, owner.id);
+        if (bal > 0) {
+          payoutsDueOwnerCount += 1;
+          payoutsDueMinor += bal;
+        }
+      }
+      const latestIntegrityRun = integrityCheckRepository.findLatest(actor.organizationId);
+      const depositsHeldMinor = ledgerService.getAccountBalanceSummary(
+        actor.organizationId,
+        'DEPOSITS_HELD'
+      ).creditMinusDebitMinor;
+
+      const buildingPerfMap = new Map<
+        string,
+        { buildingName: string; collectedMinor: number; maintenanceMinor: number }
+      >();
+      for (const b of buildings) {
+        buildingPerfMap.set(b.id, {
+          buildingName: b.name,
+          collectedMinor: 0,
+          maintenanceMinor: 0,
+        });
+      }
+      for (const p of settledPayments) {
+        const u = unitMap.get(p.unitId);
+        if (!u) continue;
+        const row = buildingPerfMap.get(u.buildingId);
+        if (row) row.collectedMinor += Math.max(0, p.amountMinor - p.refundedMinor);
+      }
+      for (const t of orgTickets) {
+        if (t.status === 'CANCELLED' || t.status === 'REJECTED') continue;
+        const row = buildingPerfMap.get(t.buildingId);
+        if (row) row.maintenanceMinor += t.finalCostMinor ?? 0;
+      }
+
+      const topProfitableBuildings = Array.from(buildingPerfMap.entries())
+        .map(([buildingId, v]) => ({
+          buildingId,
+          buildingName: v.buildingName,
+          collectedMinor: v.collectedMinor,
+          maintenanceMinor: v.maintenanceMinor,
+          netOperatingMinor: v.collectedMinor - v.maintenanceMinor,
+        }))
+        .sort((a, b) => b.netOperatingMinor - a.netOperatingMinor)
+        .slice(0, 5);
+
+      adminFinancials = {
+        draftStatementsCount,
+        payoutsDueOwnerCount,
+        payoutsDueMinor,
+        latestIntegrityRun,
+        depositsHeldMinor,
+        topProfitableBuildings,
+      };
+    }
+
     return {
       totalBuildings: buildings.length,
       activeBuildings: activeBuildings.length,
@@ -656,6 +782,11 @@ export const dashboardService = {
         spendByCategory,
         topProblemUnits30d,
         vendorLeaderboard,
+      },
+      step5: {
+        monthlyVacancyLossMinor,
+        topOverdueBuildings,
+        adminFinancials,
       },
     };
   },

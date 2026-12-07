@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Banknote,
   Check,
   Copy,
+  FileSpreadsheet,
   Mail,
   Pencil,
+  RefreshCw,
   UserCheck,
   UserX,
 } from 'lucide-react';
@@ -14,12 +17,18 @@ import { DocumentManager } from '@/src/components/DocumentManager';
 import { NotificationPreferencesPanel } from '@/src/components/NotificationPreferencesPanel';
 import {
   LeaseStatusBadge,
+  PayoutStatusBadge,
   PersonStatusBadge,
+  StatementStatusBadge,
   UnitStatusBadge,
 } from '@/src/components/StatusBadge';
+import { currentYearMonth } from '@/src/lib/date';
 import { formatMoney, fromMinorUnits, toMinorUnits } from '@/src/lib/money';
+import { ledgerService } from '@/src/services/ledgerService';
+import { payoutService } from '@/src/services/payoutService';
 import { peopleService } from '@/src/services/peopleService';
 import { can } from '@/src/services/permissionService';
+import { statementService } from '@/src/services/statementService';
 import { useAppStore } from '@/src/store/useAppStore';
 
 export function OwnerDetailPage() {
@@ -52,6 +61,32 @@ export function OwnerDetailPage() {
       return null;
     }
   }, [currentUser, id, dataVersion]);
+
+  const ownerFinancials = useMemo(() => {
+    if (!currentUser || !currentOrganization || !bundle) {
+      return { payableMinor: 0, statements: [], payouts: [], canViewFinancials: false };
+    }
+    const canViewStmts = can(currentUser, 'view', 'statement');
+    const canViewPayouts = can(currentUser, 'view', 'payout');
+    if (!canViewStmts && !canViewPayouts) {
+      return { payableMinor: 0, statements: [], payouts: [], canViewFinancials: false };
+    }
+    return {
+      payableMinor: ledgerService.getOwnerPayableBalanceMinor(
+        currentOrganization.id,
+        bundle.owner.id
+      ),
+      statements: canViewStmts
+        ? statementService.listStatements(currentUser, { ownerId: bundle.owner.id })
+        : [],
+      payouts: canViewPayouts
+        ? payoutService
+            .listPayouts(currentUser)
+            .filter((p) => p.payout.ownerId === bundle.owner.id)
+        : [],
+      canViewFinancials: true,
+    };
+  }, [currentUser, currentOrganization, bundle, dataVersion]);
 
   if (!currentUser) return null;
 
@@ -437,6 +472,133 @@ export function OwnerDetailPage() {
           </div>
         )}
       </section>
+
+      {/* Step 5 Owner Statements & Payouts */}
+      {ownerFinancials.canViewFinancials && (
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
+            <div>
+              <h2 className="text-base font-display font-semibold flex items-center gap-2">
+                <FileSpreadsheet className="w-4 h-4 brand-text" />
+                Financial Ledger, Statements &amp; Payouts
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                Current Owner Payable (Ledger):{' '}
+                <strong
+                  className={
+                    ownerFinancials.payableMinor < 0
+                      ? 'text-red-600 dark:text-red-400'
+                      : 'text-emerald-700 dark:text-emerald-400'
+                  }
+                >
+                  {formatMoney(ownerFinancials.payableMinor, currency, locale)}
+                </strong>
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {can(currentUser, 'create', 'statement') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      const st = statementService.generateDraftStatement(
+                        currentUser,
+                        owner.id,
+                        currentYearMonth()
+                      );
+                      bumpDataVersion();
+                      addToast({
+                        title: `Draft statement ready (${st.periodMonth})`,
+                        variant: 'success',
+                      });
+                    } catch (err) {
+                      addToast({
+                        title: 'Cannot generate statement',
+                        description: err instanceof Error ? err.message : 'Check period status.',
+                        variant: 'error',
+                      });
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Generate {currentYearMonth()} Draft
+                </button>
+              )}
+              {can(currentUser, 'create', 'payout') && ownerFinancials.payableMinor > 0 && (
+                <Link
+                  to={`/payouts?ownerId=${owner.id}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg brand-bg"
+                >
+                  <Banknote className="w-3.5 h-3.5" />
+                  Create Payout
+                </Link>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Owner Statements ({ownerFinancials.statements.length})
+              </h3>
+              {ownerFinancials.statements.length === 0 ? (
+                <p className="text-xs text-slate-500">No owner statements generated yet.</p>
+              ) : (
+                <ul className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                  {ownerFinancials.statements.slice(0, 6).map(({ statement: st }) => (
+                    <li key={st.id} className="py-2 flex items-center justify-between gap-2">
+                      <div>
+                        <Link
+                          to={`/statements/${st.id}`}
+                          className="font-mono font-semibold brand-text hover:underline"
+                        >
+                          {st.periodMonth} (v{st.version})
+                        </Link>
+                        <span className="ml-2">
+                          <StatementStatusBadge status={st.status} />
+                        </span>
+                      </div>
+                      <span className="font-semibold tabular-nums">
+                        {formatMoney(st.closingBalanceMinor, currency, locale)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Payout History ({ownerFinancials.payouts.length})
+              </h3>
+              {ownerFinancials.payouts.length === 0 ? (
+                <p className="text-xs text-slate-500">No payouts recorded yet.</p>
+              ) : (
+                <ul className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                  {ownerFinancials.payouts.slice(0, 6).map(({ payout }) => (
+                    <li key={payout.id} className="py-2 flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-mono font-semibold">{payout.reference}</span>
+                        <span className="text-slate-500 ml-2 tabular-nums">
+                          {payout.paidAt ? payout.paidAt.slice(0, 10) : payout.scheduledDate}
+                        </span>
+                        <span className="ml-2">
+                          <PayoutStatusBadge status={payout.status} />
+                        </span>
+                      </div>
+                      <span className="font-semibold tabular-nums">
+                        {formatMoney(payout.amountMinor, currency, locale)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
 
       <DocumentManager
         entityType="OWNER"

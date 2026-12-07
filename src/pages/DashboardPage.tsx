@@ -3,13 +3,16 @@ import {
   AlertTriangle,
   ArrowRight,
   Banknote,
+  Building2,
   CalendarClock,
   CreditCard,
   DollarSign,
   DoorClosed,
   FileCheck,
-  FileText,
+  FileSpreadsheet,
+  Lightbulb,
   Plus,
+  Scale,
   ShieldCheck,
   Star,
   TrendingUp,
@@ -18,11 +21,14 @@ import {
 import { Link } from 'react-router-dom';
 import {
   ChequeStatusBadge,
+  IntegrityStatusBadge,
   LeaseStatusBadge,
   PaymentStatusBadge,
 } from '@/src/components/StatusBadge';
+import { useT } from '@/src/i18n/translations';
 import { formatMoney } from '@/src/lib/money';
 import { dashboardService } from '@/src/services/dashboardService';
+import { insightService } from '@/src/services/insightService';
 import { can } from '@/src/services/permissionService';
 import { userService } from '@/src/services/userService';
 import { useAppStore } from '@/src/store/useAppStore';
@@ -42,8 +48,10 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 export function DashboardPage() {
+  const { t } = useT();
   const currentUser = useAppStore((s) => s.currentUser);
   const currentOrganization = useAppStore((s) => s.currentOrganization);
+  const useArabicIndicDigits = useAppStore((s) => s.useArabicIndicDigits);
   const dataVersion = useAppStore((s) => s.dataVersion);
 
   const metrics = useMemo(() => {
@@ -54,6 +62,11 @@ export function DashboardPage() {
   const userMap = useMemo(() => {
     if (!currentUser) return new Map();
     return userService.getUserMapForOrganization(currentUser);
+  }, [currentUser, dataVersion]);
+
+  const topInsights = useMemo(() => {
+    if (!currentUser || !can(currentUser, 'view', 'insight')) return [];
+    return insightService.listInsights(currentUser).slice(0, 3);
   }, [currentUser, dataVersion]);
 
   if (!currentUser || !metrics) {
@@ -109,7 +122,9 @@ export function DashboardPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-display font-bold tracking-tight">Portfolio Overview</h1>
+          <h1 className="text-2xl font-display font-bold tracking-tight">
+            {t('dashboard.title', 'Portfolio Overview')}
+          </h1>
           <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5">
             {currentUser.role === 'BUILDING_MANAGER'
               ? 'Scoped to your assigned buildings, units, and collections.'
@@ -172,11 +187,13 @@ export function DashboardPage() {
             <Banknote className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           </div>
           <p className="mt-2 text-2xl sm:text-3xl font-display font-bold tabular-nums truncate text-emerald-700 dark:text-emerald-400">
-            {formatMoney(metrics.collectedThisMonthMinor, currency, locale)}
+            {formatMoney(metrics.collectedThisMonthMinor, currency, locale, useArabicIndicDigits)}
           </p>
           <div className="mt-2 space-y-1">
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              <span>Of {formatMoney(metrics.expectedThisMonthMinor, currency, locale)} due</span>
+              <span>
+                Of {formatMoney(metrics.expectedThisMonthMinor, currency, locale, useArabicIndicDigits)} due
+              </span>
               <span className="font-semibold text-slate-700 dark:text-slate-200">
                 {metrics.collectionRatePercent}%
               </span>
@@ -237,6 +254,164 @@ export function DashboardPage() {
           </p>
         </div>
       </div>
+
+      {/* Actionable Insights Card */}
+      {can(currentUser, 'view', 'insight') && (
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-display font-semibold flex items-center gap-2">
+              <Lightbulb className="w-4 h-4 brand-text" />
+              {t('dashboard.insightsTitle', 'Actionable Insights')}
+            </h2>
+            <Link
+              to="/insights"
+              className="text-xs font-medium brand-text inline-flex items-center gap-1 hover:underline"
+            >
+              {t('dashboard.viewAllInsights', 'View All Insights')}
+              <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+            </Link>
+          </div>
+
+          {topInsights.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {t('dashboard.noInsights', 'No active operational anomalies detected.')}
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {topInsights.map((ins) => (
+                <div
+                  key={ins.id}
+                  className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-2 flex flex-col justify-between"
+                >
+                  <div className="space-y-1">
+                    <span
+                      className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                        ins.severity === 'ALERT'
+                          ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                          : ins.severity === 'WARN'
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200'
+                            : 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                      }`}
+                    >
+                      {ins.severity}
+                    </span>
+                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {ins.headline}
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2">
+                      {ins.summary}
+                    </p>
+                  </div>
+                  {ins.evidenceLinks[0] && (
+                    <Link
+                      to={ins.evidenceLinks[0].to}
+                      className="text-[11px] font-medium brand-text hover:underline inline-flex items-center gap-1"
+                    >
+                      {ins.evidenceLinks[0].label}
+                      <ArrowRight className="w-3 h-3 rtl:rotate-180" />
+                    </Link>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Step 5 Executive Financial Overview (Agency Admin & Super Admin only) */}
+      {metrics.step5.adminFinancials && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-display font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Financial Controls &amp; Owner Settlement
+            </h2>
+            <Link
+              to="/reports"
+              className="text-xs font-medium brand-text inline-flex items-center gap-1 hover:underline"
+            >
+              12 Financial &amp; Operational Reports
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <Link
+              to="/statements?status=DRAFT"
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+                <span>Statements to Finalize</span>
+                <FileSpreadsheet className="w-4 h-4 brand-text" />
+              </div>
+              <p className="mt-1.5 text-2xl font-display font-bold tabular-nums">
+                {metrics.step5.adminFinancials.draftStatementsCount}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Draft owner statements awaiting review
+              </p>
+            </Link>
+
+            <Link
+              to="/payouts"
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+                <span>Owner Payouts Due</span>
+                <Banknote className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              </div>
+              <p className="mt-1.5 text-2xl font-display font-bold tabular-nums truncate">
+                {formatMoney(metrics.step5.adminFinancials.payoutsDueMinor, currency, locale)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                Across {metrics.step5.adminFinancials.payoutsDueOwnerCount} owner(s) in Owner Payable
+              </p>
+            </Link>
+
+            <Link
+              to="/reports/deposits_held"
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+                <span>Deposits Held Liability</span>
+                <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              </div>
+              <p className="mt-1.5 text-2xl font-display font-bold tabular-nums truncate">
+                {formatMoney(metrics.step5.adminFinancials.depositsHeldMinor, currency, locale)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Trust liability in General Ledger
+              </p>
+            </Link>
+
+            <Link
+              to="/accounting/integrity"
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
+                <span>Ledger Integrity Status</span>
+                <Scale className="w-4 h-4 text-slate-400" />
+              </div>
+              <div className="mt-2 flex items-center gap-2">
+                {metrics.step5.adminFinancials.latestIntegrityRun ? (
+                  <>
+                    <IntegrityStatusBadge
+                      status={metrics.step5.adminFinancials.latestIntegrityRun.overallStatus}
+                    />
+                    <span className="text-sm font-semibold tabular-nums">
+                      {metrics.step5.adminFinancials.latestIntegrityRun.passedCount}/10 passed
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-sm font-semibold text-slate-500">Not run yet</span>
+                )}
+              </div>
+              <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                Cross-ledger reconciliation checks
+              </p>
+            </Link>
+          </div>
+        </section>
+      )}
 
       {/* Step 3 Charts Row: 6-Month Revenue Trend + Arrears Aging */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
@@ -803,6 +978,112 @@ export function DashboardPage() {
         </div>
       </section>
 
+      {/* Step 5 Building Performance & Vacancy Loss */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <section
+          className={`${
+            metrics.step5.adminFinancials ? 'lg:col-span-6' : 'lg:col-span-12'
+          } bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-display font-semibold flex items-center gap-2">
+                <Building2 className="w-4 h-4 text-amber-500" />
+                Vacancy Exposure &amp; Top Overdue Buildings
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                Estimated Monthly Vacancy Loss:{' '}
+                <strong className="text-slate-800 dark:text-slate-100">
+                  {formatMoney(metrics.step5.monthlyVacancyLossMinor, currency, locale)}
+                </strong>
+              </p>
+            </div>
+            <Link
+              to="/reports/occupancy_vacancy"
+              className="text-xs font-medium brand-text inline-flex items-center gap-1 hover:underline"
+            >
+              Vacancy report
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+
+          {metrics.step5.topOverdueBuildings.length === 0 ? (
+            <p className="text-sm text-slate-500 dark:text-slate-400 py-4 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-lg">
+              No buildings currently carry overdue tenant balances.
+            </p>
+          ) : (
+            <ul className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+              {metrics.step5.topOverdueBuildings.map((b) => (
+                <li key={b.buildingId} className="py-2.5 flex items-center justify-between gap-3">
+                  <div>
+                    <Link
+                      to={`/buildings/${b.buildingId}`}
+                      className="font-medium hover:underline"
+                    >
+                      {b.buildingName}
+                    </Link>
+                    <p className="text-xs text-slate-500 tabular-nums">
+                      {b.overdueCount} overdue invoice(s)
+                    </p>
+                  </div>
+                  <span className="font-semibold text-red-600 dark:text-red-400 tabular-nums">
+                    {formatMoney(b.overdueMinor, currency, locale)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {metrics.step5.adminFinancials && (
+          <section className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-display font-semibold">
+                  Top Profitable Buildings
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Net settled collections minus recorded maintenance spend
+                </p>
+              </div>
+              <Link
+                to="/reports/income_vs_expense"
+                className="text-xs font-medium brand-text inline-flex items-center gap-1 hover:underline"
+              >
+                Income vs Expense
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+
+            {metrics.step5.adminFinancials.topProfitableBuildings.length === 0 ? (
+              <p className="text-sm text-slate-500 py-4 text-center">No building activity yet.</p>
+            ) : (
+              <ul className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                {metrics.step5.adminFinancials.topProfitableBuildings.map((b) => (
+                  <li key={b.buildingId} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <Link
+                        to={`/buildings/${b.buildingId}`}
+                        className="font-medium hover:underline truncate block"
+                      >
+                        {b.buildingName}
+                      </Link>
+                      <p className="text-xs text-slate-500 tabular-nums">
+                        Collected {formatMoney(b.collectedMinor, currency, locale)} · Maint.{' '}
+                        {formatMoney(b.maintenanceMinor, currency, locale)}
+                      </p>
+                    </div>
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums shrink-0">
+                      {formatMoney(b.netOperatingMinor, currency, locale)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+      </div>
+
       {/* Main Split: Occupancy Chart + Recent Activity & Quota */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <section className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
@@ -864,7 +1145,7 @@ export function DashboardPage() {
                 </div>
                 <div className="flex items-center gap-4 tabular-nums text-sm">
                   <span className="font-semibold">{item.count}</span>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 w-10 text-right">
+                  <span className="text-xs text-slate-500 dark:text-slate-400 w-10 text-end">
                     {item.percentage}%
                   </span>
                 </div>

@@ -1,6 +1,8 @@
 import { Printer, X } from 'lucide-react';
+import { useT } from '@/src/i18n/translations';
 import { formatMoney } from '@/src/lib/money';
 import type { PrintableInvoiceBundle, PrintableReceiptBundle } from '@/src/services/billingService';
+import { useAppStore } from '@/src/store/useAppStore';
 
 export type PrintModalPayload =
   | { mode: 'invoice'; bundle: PrintableInvoiceBundle }
@@ -13,6 +15,8 @@ export function PrintInvoiceReceiptModal({
   payload: PrintModalPayload | null;
   onClose: () => void;
 }) {
+  const { t } = useT();
+  const useArabicIndicDigits = useAppStore((s) => s.useArabicIndicDigits);
   if (!payload) return null;
 
   const org = payload.bundle.organization;
@@ -43,7 +47,7 @@ export function PrintInvoiceReceiptModal({
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg brand-bg"
             >
               <Printer className="w-3.5 h-3.5" />
-              Print / Save PDF
+              {t('common.printSavePdf', 'Print / Save PDF')}
             </button>
             <button
               type="button"
@@ -77,11 +81,13 @@ export function PrintInvoiceReceiptModal({
                   <p className="text-xs text-slate-500">Tax &amp; Rental Billing Statement</p>
                 </div>
               </div>
-              <div className="text-right">
+              <div className="text-end">
                 <p className="text-xs uppercase tracking-wider text-slate-500 font-semibold">
                   Invoice
                 </p>
-                <p className="text-lg font-mono font-bold">{payload.bundle.invoice.number}</p>
+                <p className="text-lg font-mono font-bold">
+                  <bdi dir="ltr">{payload.bundle.invoice.number}</bdi>
+                </p>
                 <p className="text-xs text-slate-600 mt-1 tabular-nums">
                   Status: <span className="font-semibold">{payload.bundle.invoice.status}</span>
                 </p>
@@ -94,32 +100,36 @@ export function PrintInvoiceReceiptModal({
                   Bill To
                 </p>
                 <p className="font-semibold">{payload.bundle.tenant?.fullName ?? 'Tenant'}</p>
-                <p className="text-xs text-slate-600">{payload.bundle.tenant?.email}</p>
-                <p className="text-xs text-slate-600">{payload.bundle.tenant?.phone}</p>
+                <p className="text-xs text-slate-600">
+                  <bdi dir="ltr">{payload.bundle.tenant?.email}</bdi>
+                </p>
+                <p className="text-xs text-slate-600">
+                  <bdi dir="ltr">{payload.bundle.tenant?.phone}</bdi>
+                </p>
               </div>
-              <div className="sm:text-right">
+              <div className="sm:text-end">
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">
                   Property &amp; Dates
                 </p>
                 <p className="font-semibold">
                   {payload.bundle.building?.name ?? 'Building'} · Unit{' '}
-                  {payload.bundle.unit?.unitNumber ?? '-'}
+                  <bdi dir="ltr">{payload.bundle.unit?.unitNumber ?? '-'}</bdi>
                 </p>
                 <p className="text-xs text-slate-600 tabular-nums">
-                  Issued: {payload.bundle.invoice.createdAt.slice(0, 10)}
+                  Issued: <bdi dir="ltr">{payload.bundle.invoice.createdAt.slice(0, 10)}</bdi>
                 </p>
                 <p className="text-xs text-slate-600 tabular-nums">
-                  Due Date: {payload.bundle.invoice.dueDate}
+                  Due Date: <bdi dir="ltr">{payload.bundle.invoice.dueDate}</bdi>
                 </p>
               </div>
             </div>
 
-            <table className="w-full text-left border-collapse text-sm border border-slate-200">
+            <table className="w-full text-start border-collapse text-sm border border-slate-200">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
                   <th className="py-2.5 px-4">Description</th>
                   <th className="py-2.5 px-4">Billing Period</th>
-                  <th className="py-2.5 px-4 text-right">Amount</th>
+                  <th className="py-2.5 px-4 text-end">Amount</th>
                 </tr>
               </thead>
               <tbody>
@@ -128,10 +138,17 @@ export function PrintInvoiceReceiptModal({
                     {payload.bundle.invoice.type.replace('_', ' ')} Charge
                   </td>
                   <td className="py-3 px-4 text-xs tabular-nums text-slate-600">
-                    {payload.bundle.invoice.periodStart} → {payload.bundle.invoice.periodEnd}
+                    <bdi dir="ltr">
+                      {payload.bundle.invoice.periodStart} → {payload.bundle.invoice.periodEnd}
+                    </bdi>
                   </td>
-                  <td className="py-3 px-4 text-right font-semibold tabular-nums">
-                    {formatMoney(payload.bundle.invoice.amountMinor, currency, locale)}
+                  <td className="py-3 px-4 text-end font-semibold tabular-nums">
+                    {formatMoney(
+                      payload.bundle.invoice.amountMinor,
+                      currency,
+                      locale,
+                      useArabicIndicDigits
+                    )}
                   </td>
                 </tr>
               </tbody>
@@ -142,19 +159,34 @@ export function PrintInvoiceReceiptModal({
                 <div className="flex justify-between">
                   <span className="text-slate-600">Subtotal</span>
                   <span className="font-medium tabular-nums">
-                    {formatMoney(payload.bundle.invoice.amountMinor, currency, locale)}
+                    {formatMoney(
+                      payload.bundle.invoice.amountMinor,
+                      currency,
+                      locale,
+                      useArabicIndicDigits
+                    )}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-600">Total Paid</span>
                   <span className="font-medium tabular-nums text-emerald-700">
-                    -{formatMoney(payload.bundle.invoice.paidMinor, currency, locale)}
+                    -{formatMoney(
+                      payload.bundle.invoice.paidMinor,
+                      currency,
+                      locale,
+                      useArabicIndicDigits
+                    )}
                   </span>
                 </div>
                 <div className="flex justify-between pt-2 border-t border-slate-300 font-bold text-base">
                   <span>Balance Due</span>
                   <span className="tabular-nums">
-                    {formatMoney(payload.bundle.invoice.balanceMinor, currency, locale)}
+                    {formatMoney(
+                      payload.bundle.invoice.balanceMinor,
+                      currency,
+                      locale,
+                      useArabicIndicDigits
+                    )}
                   </span>
                 </div>
               </div>
@@ -203,13 +235,15 @@ export function PrintInvoiceReceiptModal({
                   <p className="text-xs text-slate-500">Official Payment Receipt</p>
                 </div>
               </div>
-              <div className="text-right">
+              <div className="text-end">
                 <p className="text-xs uppercase tracking-wider text-slate-500 font-semibold">
                   Receipt Number
                 </p>
-                <p className="text-lg font-mono font-bold">{payload.bundle.receipt.number}</p>
+                <p className="text-lg font-mono font-bold">
+                  <bdi dir="ltr">{payload.bundle.receipt.number}</bdi>
+                </p>
                 <p className="text-xs text-slate-600 mt-1 tabular-nums">
-                  Issued: {payload.bundle.receipt.issuedAt.slice(0, 10)}
+                  Issued: <bdi dir="ltr">{payload.bundle.receipt.issuedAt.slice(0, 10)}</bdi>
                 </p>
               </div>
             </div>
@@ -217,8 +251,13 @@ export function PrintInvoiceReceiptModal({
             {payload.bundle.payment.refundedMinor > 0 && (
               <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
                 <strong>Refund Notice:</strong>{' '}
-                {formatMoney(payload.bundle.payment.refundedMinor, currency, locale)} of this
-                payment was subsequently refunded ({payload.bundle.payment.status}).
+                {formatMoney(
+                  payload.bundle.payment.refundedMinor,
+                  currency,
+                  locale,
+                  useArabicIndicDigits
+                )}{' '}
+                of this payment was subsequently refunded ({payload.bundle.payment.status}).
               </div>
             )}
 
@@ -233,32 +272,34 @@ export function PrintInvoiceReceiptModal({
                 <dt className="text-xs text-slate-500">Property / Unit</dt>
                 <dd className="font-semibold mt-0.5">
                   {payload.bundle.building?.name ?? 'Building'} · Unit{' '}
-                  {payload.bundle.unit?.unitNumber ?? '-'}
+                  <bdi dir="ltr">{payload.bundle.unit?.unitNumber ?? '-'}</bdi>
                 </dd>
               </div>
               <div>
                 <dt className="text-xs text-slate-500">Invoice Reference</dt>
                 <dd className="font-mono font-semibold mt-0.5">
-                  {payload.bundle.invoice.number} ({payload.bundle.invoice.type})
+                  <bdi dir="ltr">{payload.bundle.invoice.number}</bdi> ({payload.bundle.invoice.type})
                 </dd>
               </div>
               <div>
                 <dt className="text-xs text-slate-500">Payment Method &amp; Reference</dt>
                 <dd className="font-medium mt-0.5">
                   {payload.bundle.payment.method} ·{' '}
-                  <span className="font-mono text-xs">{payload.bundle.payment.reference}</span>
+                  <bdi dir="ltr" className="font-mono text-xs">
+                    {payload.bundle.payment.reference}
+                  </bdi>
                 </dd>
               </div>
               <div>
                 <dt className="text-xs text-slate-500">Payment Date</dt>
                 <dd className="tabular-nums mt-0.5">
-                  {new Date(payload.bundle.payment.receivedAt).toLocaleString()}
+                  <bdi dir="ltr">{new Date(payload.bundle.payment.receivedAt).toLocaleString()}</bdi>
                 </dd>
               </div>
               <div>
                 <dt className="text-xs text-slate-500">Gateway Ref</dt>
                 <dd className="font-mono text-xs mt-0.5">
-                  {payload.bundle.payment.gatewayRef ?? 'Manual Entry'}
+                  <bdi dir="ltr">{payload.bundle.payment.gatewayRef ?? 'Manual Entry'}</bdi>
                 </dd>
               </div>
             </dl>
@@ -267,13 +308,23 @@ export function PrintInvoiceReceiptModal({
               <div className="flex justify-between">
                 <span className="text-slate-600">Amount Paid</span>
                 <span className="text-xl font-display font-bold tabular-nums text-emerald-700">
-                  {formatMoney(payload.bundle.receipt.amountMinor, currency, locale)}
+                  {formatMoney(
+                    payload.bundle.receipt.amountMinor,
+                    currency,
+                    locale,
+                    useArabicIndicDigits
+                  )}
                 </span>
               </div>
               <div className="flex justify-between pt-2 border-t border-slate-200">
                 <span className="text-slate-600">Invoice Balance After Payment</span>
                 <span className="font-semibold tabular-nums">
-                  {formatMoney(payload.bundle.receipt.balanceAfterMinor, currency, locale)}
+                  {formatMoney(
+                    payload.bundle.receipt.balanceAfterMinor,
+                    currency,
+                    locale,
+                    useArabicIndicDigits
+                  )}
                 </span>
               </div>
             </div>

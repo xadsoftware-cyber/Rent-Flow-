@@ -8,6 +8,7 @@ import type {
   ApprovalRequest,
   BillingSettings,
   Building,
+  DepositSettlement,
   Document,
   GatewaySession,
   Invoice,
@@ -15,9 +16,12 @@ import type {
   MaintenanceTicket,
   Notification,
   NotificationPreference,
+  Organization,
   OwnerProfile,
   Ownership,
+  OwnerStatement,
   Payment,
+  Payout,
   Receipt,
   TenantProfile,
   Unit,
@@ -32,6 +36,7 @@ import { getOrgMaintenanceSettings } from '@/src/lib/maintenanceSettings';
 import {
   approvalRequestRepository,
   buildingRepository,
+  depositSettlementRepository,
   documentRepository,
   gatewaySessionRepository,
   invoiceRepository,
@@ -41,7 +46,9 @@ import {
   organizationRepository,
   ownerRepository,
   ownershipRepository,
+  ownerStatementRepository,
   paymentRepository,
+  payoutRepository,
   receiptRepository,
   tenantRepository,
   unitRepository,
@@ -74,7 +81,19 @@ export interface TenantPortalLeaseUnitOption {
   unitNumber: string;
 }
 
+export interface TenantStatementLine {
+  id: string;
+  date: string;
+  type: 'INVOICE' | 'PAYMENT' | 'REFUND';
+  reference: string;
+  description: string;
+  chargeMinor: number;
+  creditMinor: number;
+  runningBalanceMinor: number;
+}
+
 export interface TenantPortalData {
+  organization: Organization | null;
   tenant: TenantProfile;
   currentLease: Lease | null;
   pastLeases: Lease[];
@@ -95,6 +114,10 @@ export interface TenantPortalData {
   openTicketsCount: number;
   leaseUnits: TenantPortalLeaseUnitOption[];
   emergencyPhone: string;
+  // Step 5 Statement of Account & Deposit Settlement
+  statementOfAccount: TenantStatementLine[];
+  statementClosingBalanceMinor: number;
+  depositSettlements: DepositSettlement[];
 }
 
 export interface OwnerPortalUnitSummary {
@@ -140,6 +163,14 @@ export interface OwnerUnitTicketRow {
   ownerSharePercent: number;
 }
 
+export interface OwnerCashFlowPoint {
+  monthKey: string;
+  monthLabel: string;
+  netCreditedMinor: number;
+  maintenanceDebitMinor: number;
+  payoutsMinor: number;
+}
+
 export interface OwnerPortalData {
   owner: OwnerProfile;
   ownedUnits: OwnerPortalUnitSummary[];
@@ -154,6 +185,12 @@ export interface OwnerPortalData {
   pendingApprovals: OwnerPendingApprovalRow[];
   unitTickets: OwnerUnitTicketRow[];
   maintenanceSpendMinor: number;
+  // Step 5 Statements, Payouts, Cash Flow & Deposits Held
+  statements: OwnerStatement[];
+  payouts: Payout[];
+  currentPayableBalanceMinor: number;
+  depositsHeldForUnitsMinor: number;
+  cashFlow12Months: OwnerCashFlowPoint[];
 }
 
 export interface VendorPortalJobRow {
@@ -347,7 +384,66 @@ export const portalService = {
       })
       .filter((x): x is TenantPortalLeaseUnitOption => x !== null);
 
+    const rawStatementItems: Array<Omit<TenantStatementLine, 'runningBalanceMinor'>> = [];
+    for (const inv of invoices) {
+      if (inv.status === 'VOID' || inv.status === 'DRAFT') continue;
+      rawStatementItems.push({
+        id: `tsoa_inv_${inv.id}`,
+        date: inv.createdAt.slice(0, 10) || inv.dueDate,
+        type: 'INVOICE',
+        reference: inv.number,
+        description: `${inv.type} invoice (${inv.periodStart} to ${inv.periodEnd})`,
+        chargeMinor: inv.amountMinor,
+        creditMinor: 0,
+      });
+    }
+    for (const row of payments) {
+      const p = row.payment;
+      if (
+        p.status !== 'SUCCEEDED' &&
+        p.status !== 'PARTIALLY_REFUNDED' &&
+        p.status !== 'REFUNDED'
+      ) {
+        continue;
+      }
+      rawStatementItems.push({
+        id: `tsoa_pay_${p.id}`,
+        date: p.receivedAt.slice(0, 10),
+        type: 'PAYMENT',
+        reference: row.receipt?.number ?? p.reference,
+        description: `Payment (${p.method}) for ${row.invoiceNumber}`,
+        chargeMinor: 0,
+        creditMinor: p.amountMinor,
+      });
+      if (p.refundedMinor > 0) {
+        rawStatementItems.push({
+          id: `tsoa_ref_${p.id}`,
+          date: p.receivedAt.slice(0, 10),
+          type: 'REFUND',
+          reference: row.receipt?.number ?? p.reference,
+          description: `Refund issued (${row.invoiceNumber})`,
+          chargeMinor: p.refundedMinor,
+          creditMinor: 0,
+        });
+      }
+    }
+    rawStatementItems.sort((a, b) => a.date.localeCompare(b.date));
+    let runningBal = 0;
+    const statementOfAccount: TenantStatementLine[] = rawStatementItems.map((item) => {
+      runningBal += item.chargeMinor - item.creditMinor;
+      return {
+        ...item,
+        runningBalanceMinor: runningBal,
+      };
+    });
+
+    const tenantLeaseIds = new Set(leases.map((l) => l.id));
+    const depositSettlements = depositSettlementRepository
+      .findAll(actor.organizationId)
+      .filter((s) => tenantLeaseIds.has(s.leaseId));
+
     return {
+      organization: org ?? null,
       tenant,
       currentLease,
       pastLeases,
@@ -367,6 +463,9 @@ export const portalService = {
       openTicketsCount,
       leaseUnits,
       emergencyPhone: maintSettings.emergencyPhone,
+      statementOfAccount,
+      statementClosingBalanceMinor: runningBal,
+      depositSettlements,
     };
   },
 
@@ -579,6 +678,65 @@ export const portalService = {
     const preference = notificationService.getPreference(actor, 'OWNER', owner.id);
     const notifications = notificationService.listForUser(actor);
 
+    // Step 5 Owner Statements (FINAL & PAID only — NEVER DRAFT), Payouts, Ledger Balance, 12m Cash Flow & Deposits Held
+    const statements = ownerStatementRepository
+      .findByOwner(owner.id, actor.organizationId)
+      .filter((s) => s.status === 'FINAL' || s.status === 'PAID');
+    const payouts = payoutRepository.findByOwner(owner.id, actor.organizationId);
+    const currentPayableBalanceMinor = ledgerService.getOwnerPayableBalanceMinor(
+      actor.organizationId,
+      owner.id
+    );
+
+    const settledLeaseIds = new Set(
+      depositSettlementRepository
+        .findAll(actor.organizationId)
+        .filter((s) => s.status === 'COMPLETED')
+        .map((s) => s.leaseId)
+    );
+    const depositsHeldForUnitsMinor = invoices
+      .filter(
+        (inv) =>
+          ownedUnitIds.has(inv.unitId) &&
+          inv.type === 'DEPOSIT' &&
+          inv.status !== 'VOID' &&
+          inv.status !== 'DRAFT' &&
+          !settledLeaseIds.has(inv.leaseId)
+      )
+      .reduce((acc, inv) => {
+        const sharePct = shareByUnit.get(inv.unitId) ?? 0;
+        return acc + Math.round((inv.amountMinor * sharePct) / 100);
+      }, 0);
+
+    const cashFlow12Months: OwnerCashFlowPoint[] = [];
+    const nowDate = new Date();
+    for (let i = 11; i >= 0; i -= 1) {
+      const d = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth() - i, 1));
+      const monthKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+      const monthLabel = d.toLocaleDateString('en-US', {
+        month: 'short',
+        year: '2-digit',
+        timeZone: 'UTC',
+      });
+      const mEntries = ownerLedgerEntries.filter((e) => e.date.slice(0, 7) === monthKey);
+      const netCreditedMinor = mEntries
+        .filter((e) => e.refType === 'PAYMENT' || e.refType === 'DEPOSIT_SETTLEMENT' || e.refType === 'OWNER_ADJUSTMENT')
+        .reduce((s, e) => s + (e.creditMinor - e.debitMinor), 0);
+      const maintenanceDebitMinor = mEntries
+        .filter((e) => e.refType === 'MAINTENANCE_COST')
+        .reduce((s, e) => s + (e.debitMinor - e.creditMinor), 0);
+      const payoutsMinor = mEntries
+        .filter((e) => e.refType === 'OWNER_PAYOUT')
+        .reduce((s, e) => s + (e.debitMinor - e.creditMinor), 0);
+      cashFlow12Months.push({
+        monthKey,
+        monthLabel,
+        netCreditedMinor,
+        maintenanceDebitMinor,
+        payoutsMinor,
+      });
+    }
+
     return {
       owner,
       ownedUnits,
@@ -592,6 +750,11 @@ export const portalService = {
       pendingApprovals,
       unitTickets,
       maintenanceSpendMinor,
+      statements,
+      payouts,
+      currentPayableBalanceMinor,
+      depositsHeldForUnitsMinor,
+      cashFlow12Months,
     };
   },
 

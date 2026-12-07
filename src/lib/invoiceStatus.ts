@@ -10,6 +10,13 @@ import type {
 } from '@/src/domain/types';
 import { addDaysIso } from './date';
 
+export const DEFAULT_COLLECTION_POLICY = {
+  friendlyDaysAfterDue: 1,
+  firmDaysAfterDue: 7,
+  finalNoticeDaysAfterDue: 21,
+  cooldownDays: 7,
+};
+
 export const DEFAULT_BILLING_SETTINGS: BillingSettings = {
   lateFeePolicy: {
     type: 'PERCENT',
@@ -26,6 +33,7 @@ export const DEFAULT_BILLING_SETTINGS: BillingSettings = {
   chequeBounceFeeMinor: 50000,
   lateFeeIncomeSharedWithOwner: false,
   refundWaiveAdminThresholdMinor: 100000,
+  collectionPolicy: DEFAULT_COLLECTION_POLICY,
 };
 
 export function getOrgBillingSettings(
@@ -54,6 +62,10 @@ export function getOrgBillingSettings(
     refundWaiveAdminThresholdMinor:
       org?.refundWaiveAdminThresholdMinor ??
       DEFAULT_BILLING_SETTINGS.refundWaiveAdminThresholdMinor,
+    collectionPolicy: {
+      ...DEFAULT_COLLECTION_POLICY,
+      ...(org?.collectionPolicy ?? {}),
+    },
   };
 }
 

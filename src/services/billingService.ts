@@ -277,6 +277,7 @@ export const billingService = {
     }
 
     const before = getOrgBillingSettings(org);
+    const cleanCollectionPolicy = input.collectionPolicy ?? before.collectionPolicy;
     const clean: BillingSettings = {
       lateFeePolicy: {
         type: input.lateFeePolicy.type,
@@ -293,6 +294,17 @@ export const billingService = {
       chequeBounceFeeMinor: Math.round(input.chequeBounceFeeMinor),
       lateFeeIncomeSharedWithOwner: Boolean(input.lateFeeIncomeSharedWithOwner),
       refundWaiveAdminThresholdMinor: Math.round(input.refundWaiveAdminThresholdMinor),
+      collectionPolicy: cleanCollectionPolicy
+        ? {
+            friendlyDaysAfterDue: Math.max(1, Math.round(cleanCollectionPolicy.friendlyDaysAfterDue)),
+            firmDaysAfterDue: Math.max(2, Math.round(cleanCollectionPolicy.firmDaysAfterDue)),
+            finalNoticeDaysAfterDue: Math.max(
+              3,
+              Math.round(cleanCollectionPolicy.finalNoticeDaysAfterDue)
+            ),
+            cooldownDays: Math.max(1, Math.round(cleanCollectionPolicy.cooldownDays)),
+          }
+        : undefined,
     };
 
     organizationRepository.update(org.id, clean);

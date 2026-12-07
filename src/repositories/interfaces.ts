@@ -4,30 +4,45 @@
  * can be replaced by Supabase/Postgres adapters without changing UI or business logic.
  */
 import type {
+  AccountingPeriod,
+  AiCallLog,
+  AiFeedback,
+  AiSettings,
   ApprovalRequest,
+  AssistantConversation,
+  AssistantMessage,
   AuditLog,
   Building,
   Cheque,
   CustomFieldDefinition,
   CustomFieldEntity,
+  DepositSettlement,
   Document,
   DocumentEntityType,
   DomainEvent,
+  ExtractionJob,
   Floor,
   GatewaySession,
+  Insight,
+  IntegrityCheckRun,
   Invite,
   Invoice,
   Lease,
   LedgerEntry,
   MaintenanceTicket,
+  MessageDraft,
+  MessageLog,
   Notification,
   NotificationPreference,
   NotificationProfileType,
   Organization,
+  OwnerAdjustment,
   OwnerProfile,
   Ownership,
+  OwnerStatement,
   PasswordResetToken,
   Payment,
+  Payout,
   ProcessedWebhook,
   Receipt,
   RecurringTask,
@@ -312,3 +327,108 @@ export interface IRecurringTaskRepository {
   update(id: string, patch: Partial<RecurringTask>, organizationId?: string): RecurringTask;
   delete(id: string, organizationId?: string): void;
 }
+
+// Step 5 Repositories
+
+export interface IAccountingPeriodRepository {
+  findAll(organizationId?: string): AccountingPeriod[];
+  findByMonth(periodMonth: string, organizationId?: string): AccountingPeriod | null;
+  findById(id: string, organizationId?: string): AccountingPeriod | null;
+  upsert(period: AccountingPeriod, organizationId?: string): AccountingPeriod;
+}
+
+export interface IOwnerStatementRepository {
+  findAll(organizationId?: string): OwnerStatement[];
+  findById(id: string, organizationId?: string): OwnerStatement | null;
+  findByOwner(ownerId: string, organizationId?: string): OwnerStatement[];
+  findByMonth(periodMonth: string, organizationId?: string): OwnerStatement[];
+  create(statement: OwnerStatement, organizationId?: string): OwnerStatement;
+  update(id: string, patch: Partial<OwnerStatement>, organizationId?: string): OwnerStatement;
+}
+
+export interface IOwnerAdjustmentRepository {
+  findAll(organizationId?: string): OwnerAdjustment[];
+  findByOwner(ownerId: string, organizationId?: string): OwnerAdjustment[];
+  findById(id: string, organizationId?: string): OwnerAdjustment | null;
+  create(adjustment: OwnerAdjustment, organizationId?: string): OwnerAdjustment;
+}
+
+export interface IPayoutRepository {
+  findAll(organizationId?: string): Payout[];
+  findByOwner(ownerId: string, organizationId?: string): Payout[];
+  findById(id: string, organizationId?: string): Payout | null;
+  create(payout: Payout, organizationId?: string): Payout;
+  update(id: string, patch: Partial<Payout>, organizationId?: string): Payout;
+}
+
+export interface IDepositSettlementRepository {
+  findAll(organizationId?: string): DepositSettlement[];
+  findById(id: string, organizationId?: string): DepositSettlement | null;
+  findByLease(leaseId: string, organizationId?: string): DepositSettlement[];
+  create(settlement: DepositSettlement, organizationId?: string): DepositSettlement;
+  update(id: string, patch: Partial<DepositSettlement>, organizationId?: string): DepositSettlement;
+}
+
+export interface IIntegrityCheckRepository {
+  findAll(organizationId?: string): IntegrityCheckRun[];
+  findLatest(organizationId?: string): IntegrityCheckRun | null;
+  create(run: IntegrityCheckRun, organizationId?: string): IntegrityCheckRun;
+}
+
+// Step 6 Repositories
+
+export interface IAiSettingsRepository {
+  findByOrg(organizationId?: string): AiSettings | null;
+  upsert(settings: AiSettings, organizationId?: string): AiSettings;
+}
+
+export interface IAiCallLogRepository {
+  findAll(organizationId?: string): AiCallLog[];
+  create(log: AiCallLog, organizationId?: string): AiCallLog;
+}
+
+export interface IAiFeedbackRepository {
+  findAll(organizationId?: string): AiFeedback[];
+  create(feedback: AiFeedback, organizationId?: string): AiFeedback;
+}
+
+export interface IExtractionJobRepository {
+  findAll(organizationId?: string): ExtractionJob[];
+  findById(id: string, organizationId?: string): ExtractionJob | null;
+  create(job: ExtractionJob, organizationId?: string): ExtractionJob;
+  update(id: string, patch: Partial<ExtractionJob>, organizationId?: string): ExtractionJob;
+  delete(id: string, organizationId?: string): void;
+}
+
+export interface IMessageDraftRepository {
+  findAll(organizationId?: string): MessageDraft[];
+  findById(id: string, organizationId?: string): MessageDraft | null;
+  findByIdempotencyKey(key: string, organizationId?: string): MessageDraft | null;
+  create(draft: MessageDraft, organizationId?: string): MessageDraft;
+  update(id: string, patch: Partial<MessageDraft>, organizationId?: string): MessageDraft;
+}
+
+export interface IMessageLogRepository {
+  findAll(organizationId?: string): MessageLog[];
+  findByIdempotencyKey(key: string, organizationId?: string): MessageLog | null;
+  create(entry: MessageLog, organizationId?: string): MessageLog;
+}
+
+export interface IAssistantConversationRepository {
+  findAllForUser(userId: string, organizationId?: string): AssistantConversation[];
+  findAll(organizationId?: string): AssistantConversation[];
+  findById(id: string, organizationId?: string): AssistantConversation | null;
+  upsert(conv: AssistantConversation, organizationId?: string): AssistantConversation;
+  deleteConversation(id: string, organizationId?: string): void;
+  findMessages(conversationId: string, organizationId?: string): AssistantMessage[];
+  appendMessage(msg: AssistantMessage, organizationId?: string): AssistantMessage;
+}
+
+export interface IInsightRepository {
+  findAll(organizationId?: string): Insight[];
+  findById(id: string, organizationId?: string): Insight | null;
+  findByDedupeKey(dedupeKey: string, organizationId?: string): Insight | null;
+  create(insight: Insight, organizationId?: string): Insight;
+  update(id: string, patch: Partial<Insight>, organizationId?: string): Insight;
+}
+

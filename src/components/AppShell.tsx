@@ -2,23 +2,32 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Banknote,
+  BarChart3,
   Bell,
   BookMarked,
   BookOpen,
+  Bot,
   Briefcase,
   Building2,
+  CalendarCheck2,
   CheckCheck,
   ChevronLeft,
   ChevronRight,
   Clock,
   CreditCard,
+  Database,
   DoorClosed,
+  Download,
   FileClock,
+  FileSpreadsheet,
   FileText,
   Globe,
   Hammer,
+  Languages,
   LayoutDashboard,
+  Lightbulb,
   LogOut,
+  MailCheck,
   Menu,
   Moon,
   Percent,
@@ -27,6 +36,7 @@ import {
   Scale,
   Search,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Sun,
   UserCheck,
@@ -35,6 +45,8 @@ import {
   X,
 } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useT } from '@/src/i18n/translations';
+import { aiService } from '@/src/services/aiService';
 import { notificationService } from '@/src/services/notificationService';
 import { can, getDefaultRouteForRole } from '@/src/services/permissionService';
 import { searchService } from '@/src/services/searchService';
@@ -48,64 +60,84 @@ interface NavItem {
   visible: boolean;
 }
 
-function buildBreadcrumbs(pathname: string): Array<{ label: string; to?: string }> {
+function buildBreadcrumbs(
+  pathname: string,
+  t: (key: string, fallback?: string) => string
+): Array<{ label: string; to?: string }> {
   const parts = pathname.split('/').filter(Boolean);
   if (parts.length === 0) {
-    return [{ label: 'Home' }];
+    return [{ label: t('shell.home', 'Home') }];
   }
 
   const labelMap: Record<string, string> = {
-    dashboard: 'Dashboard',
-    buildings: 'Buildings',
-    units: 'Units',
-    tenants: 'Tenants',
-    owners: 'Owners',
-    vendors: 'Vendors',
-    leases: 'Leases',
+    dashboard: t('nav.dashboard', 'Dashboard'),
+    buildings: t('nav.buildings', 'Buildings'),
+    units: t('nav.units', 'Units'),
+    tenants: t('nav.tenants', 'Tenants'),
+    owners: t('nav.owners', 'Owners'),
+    vendors: t('nav.vendors', 'Vendors'),
+    leases: t('nav.leases', 'Leases'),
+    extract: t('nav.leaseExtraction', 'Lease Extractor'),
     new: 'New',
     bulk: 'Bulk Add Units',
     settings: 'Settings',
-    organization: 'Organization Profile',
-    users: 'Team & Users',
-    'custom-fields': 'Custom Fields',
+    organization: t('nav.orgSettings', 'Organization'),
+    users: t('nav.users', 'Team & Users'),
+    'custom-fields': t('nav.customFields', 'Custom Fields'),
     billing: 'Billing',
-    invoices: 'Invoices',
-    payments: 'Payments',
-    cheques: 'Cheques Register',
+    ai: t('nav.aiSettings', 'AI Settings'),
+    collections: t('nav.collections', 'Collections'),
+    insights: t('nav.insights', 'Insights'),
+    invoices: t('nav.invoices', 'Invoices'),
+    payments: t('nav.payments', 'Payments'),
+    cheques: t('nav.cheques', 'Cheques'),
     accounting: 'Accounting',
-    ledger: 'General Ledger',
-    'trial-balance': 'Trial Balance',
-    'maintenance-costs': 'Maintenance Costs',
-    maintenance: 'Maintenance',
-    recurring: 'Preventive Maintenance',
-    'report-issue': 'Report Issue',
+    ledger: t('nav.ledger', 'General Ledger'),
+    'trial-balance': t('nav.trialBalance', 'Trial Balance'),
+    'maintenance-costs': t('nav.maintenanceCosts', 'Maint. Costs'),
+    statements: t('nav.statements', 'Owner Statements'),
+    payouts: t('nav.payouts', 'Owner Payouts'),
+    batch: 'Batch Payout',
+    periods: t('nav.periods', 'Periods'),
+    integrity: t('nav.integrity', 'Integrity Checks'),
+    export: t('nav.accountingExport', 'Accounting Export'),
+    reports: t('nav.reports', 'Reports'),
+    'data-export': t('nav.dataExport', 'Data Backup'),
+    maintenance: t('nav.maintenance', 'Maintenance'),
+    recurring: t('nav.recurringMaintenance', 'Preventive Maint.'),
+    'report-issue': t('nav.reportIssue', 'Report Issue'),
     requests: 'Request Details',
     'payment-result': 'Payment Result',
-    audit: 'Audit Log',
-    events: 'Event Log',
-    scheduler: 'Scheduler',
+    audit: t('nav.auditLog', 'Audit Log'),
+    events: t('nav.eventLog', 'Event Log'),
+    scheduler: t('nav.scheduler', 'Scheduler'),
     admin: 'Platform Admin',
-    organizations: 'Organizations',
-    portal: 'Member Portal',
-    docs: 'Documentation',
+    organizations: t('nav.organizations', 'Organizations'),
+    portal: t('nav.portal', 'Portal'),
+    docs: t('nav.docs', 'Documentation'),
   };
 
   return parts.map((part, idx) => {
     const path = `/${parts.slice(0, idx + 1).join('/')}`;
     const isLast = idx === parts.length - 1;
     const isId = part.includes('_') && !labelMap[part];
-    const label = isId ? 'Details' : labelMap[part] ?? part;
+    const label = isId ? t('shell.details', 'Details') : labelMap[part] ?? part;
     return isLast ? { label } : { label, to: path };
   });
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
+  const { t } = useT();
   const currentUser = useAppStore((s) => s.currentUser);
   const currentOrganization = useAppStore((s) => s.currentOrganization);
   const themeMode = useAppStore((s) => s.themeMode);
+  const language = useAppStore((s) => s.language);
+  const useArabicIndicDigits = useAppStore((s) => s.useArabicIndicDigits);
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
   const dataVersion = useAppStore((s) => s.dataVersion);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
+  const setLanguage = useAppStore((s) => s.setLanguage);
+  const setArabicIndicDigits = useAppStore((s) => s.setArabicIndicDigits);
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
   const logout = useAppStore((s) => s.logout);
 
@@ -160,162 +192,222 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return [
       {
         to: '/admin/organizations',
-        label: 'Organizations',
+        label: t('nav.organizations', 'Organizations'),
         icon: Globe,
         visible: can(currentUser, 'view', 'platform_organizations'),
       },
       {
         to: '/dashboard',
-        label: 'Dashboard',
+        label: t('nav.dashboard', 'Dashboard'),
         icon: LayoutDashboard,
         visible: can(currentUser, 'view', 'dashboard'),
       },
       {
         to: '/buildings',
-        label: 'Buildings',
+        label: t('nav.buildings', 'Buildings'),
         icon: Building2,
         visible: can(currentUser, 'view', 'building'),
       },
       {
         to: '/units',
-        label: 'Units',
+        label: t('nav.units', 'Units'),
         icon: DoorClosed,
         visible: can(currentUser, 'view', 'unit'),
       },
       {
         to: '/leases',
-        label: 'Leases',
+        label: t('nav.leases', 'Leases'),
         icon: FileText,
         visible: can(currentUser, 'view', 'lease'),
       },
       {
         to: '/maintenance',
-        label: 'Maintenance',
+        label: t('nav.maintenance', 'Maintenance'),
         icon: Wrench,
         visible: can(currentUser, 'view', 'maintenance_ticket'),
       },
       {
         to: '/maintenance/recurring',
-        label: 'Preventive Maint.',
+        label: t('nav.recurringMaintenance', 'Preventive Maint.'),
         icon: Repeat,
         visible: can(currentUser, 'view', 'recurring_task'),
       },
       {
         to: '/billing/invoices',
-        label: 'Invoices',
+        label: t('nav.invoices', 'Invoices'),
         icon: Receipt,
         visible: can(currentUser, 'view', 'invoice'),
       },
       {
         to: '/billing/payments',
-        label: 'Payments',
+        label: t('nav.payments', 'Payments'),
         icon: CreditCard,
         visible: can(currentUser, 'view', 'payment'),
       },
       {
         to: '/billing/cheques',
-        label: 'Cheques',
+        label: t('nav.cheques', 'Cheques'),
         icon: Banknote,
         visible: can(currentUser, 'view', 'cheque'),
       },
       {
+        to: '/collections',
+        label: t('nav.collections', 'Collections'),
+        icon: MailCheck,
+        visible: can(currentUser, 'view', 'collection_agent'),
+      },
+      {
+        to: '/insights',
+        label: t('nav.insights', 'Insights'),
+        icon: Lightbulb,
+        visible: can(currentUser, 'view', 'insight'),
+      },
+      {
         to: '/accounting/ledger',
-        label: 'General Ledger',
+        label: t('nav.ledger', 'General Ledger'),
         icon: BookMarked,
         visible: can(currentUser, 'view', 'ledger'),
       },
       {
         to: '/accounting/trial-balance',
-        label: 'Trial Balance',
+        label: t('nav.trialBalance', 'Trial Balance'),
         icon: Scale,
         visible: can(currentUser, 'view', 'ledger'),
       },
       {
         to: '/accounting/maintenance-costs',
-        label: 'Maint. Costs',
+        label: t('nav.maintenanceCosts', 'Maint. Costs'),
         icon: Hammer,
         visible: can(currentUser, 'view', 'maintenance_report'),
       },
       {
+        to: '/statements',
+        label: t('nav.statements', 'Owner Statements'),
+        icon: FileSpreadsheet,
+        visible: can(currentUser, 'view', 'statement'),
+      },
+      {
+        to: '/payouts',
+        label: t('nav.payouts', 'Owner Payouts'),
+        icon: Banknote,
+        visible: can(currentUser, 'view', 'payout'),
+      },
+      {
+        to: '/reports',
+        label: t('nav.reports', 'Reports'),
+        icon: BarChart3,
+        visible: can(currentUser, 'view', 'report'),
+      },
+      {
+        to: '/accounting/periods',
+        label: t('nav.periods', 'Periods'),
+        icon: CalendarCheck2,
+        visible: can(currentUser, 'view', 'accounting_period'),
+      },
+      {
+        to: '/accounting/integrity',
+        label: t('nav.integrity', 'Integrity Checks'),
+        icon: ShieldCheck,
+        visible: can(currentUser, 'view', 'integrity_check'),
+      },
+      {
+        to: '/accounting/export',
+        label: t('nav.accountingExport', 'Accounting Export'),
+        icon: Download,
+        visible: can(currentUser, 'view', 'accounting_export'),
+      },
+      {
         to: '/tenants',
-        label: 'Tenants',
+        label: t('nav.tenants', 'Tenants'),
         icon: UserCheck,
         visible: can(currentUser, 'view', 'tenant'),
       },
       {
         to: '/owners',
-        label: 'Owners',
+        label: t('nav.owners', 'Owners'),
         icon: Briefcase,
         visible: can(currentUser, 'view', 'owner'),
       },
       {
         to: '/vendors',
-        label: 'Vendors',
+        label: t('nav.vendors', 'Vendors'),
         icon: Hammer,
         visible: can(currentUser, 'view', 'vendor'),
       },
       {
         to: '/portal',
-        label: 'Portal',
+        label: t('nav.portal', 'Portal'),
         icon: LayoutDashboard,
         visible: can(currentUser, 'view', 'portal'),
       },
       {
         to: '/portal/report-issue',
-        label: 'Report Issue',
+        label: t('nav.reportIssue', 'Report Issue'),
         icon: Wrench,
         visible: currentUser.role === 'TENANT',
       },
       {
         to: '/settings/organization',
-        label: 'Organization',
+        label: t('nav.orgSettings', 'Organization'),
         icon: Settings,
         visible: can(currentUser, 'manage_settings', 'organization'),
       },
       {
         to: '/settings/billing',
-        label: 'Billing Rules',
+        label: t('nav.billingSettings', 'Billing Rules'),
         icon: Percent,
         visible: can(currentUser, 'update', 'billing_settings'),
       },
       {
+        to: '/settings/ai',
+        label: t('nav.aiSettings', 'AI Settings'),
+        icon: Bot,
+        visible: can(currentUser, 'view', 'ai_settings'),
+      },
+      {
         to: '/settings/users',
-        label: 'Team & Users',
+        label: t('nav.users', 'Team & Users'),
         icon: Users,
         visible: can(currentUser, 'view', 'user'),
       },
       {
         to: '/settings/custom-fields',
-        label: 'Custom Fields',
+        label: t('nav.customFields', 'Custom Fields'),
         icon: SlidersHorizontal,
         visible: can(currentUser, 'view', 'custom_field'),
       },
       {
+        to: '/settings/data-export',
+        label: t('nav.dataExport', 'Data Backup'),
+        icon: Database,
+        visible: can(currentUser, 'export', 'data_export'),
+      },
+      {
         to: '/settings/audit',
-        label: 'Audit Log',
+        label: t('nav.auditLog', 'Audit Log'),
         icon: FileClock,
         visible: can(currentUser, 'view', 'audit_log'),
       },
       {
         to: '/settings/events',
-        label: 'Event Log',
+        label: t('nav.eventLog', 'Event Log'),
         icon: Activity,
         visible: can(currentUser, 'view', 'event_log'),
       },
       {
         to: '/settings/scheduler',
-        label: 'Scheduler',
+        label: t('nav.scheduler', 'Scheduler'),
         icon: Clock,
         visible: can(currentUser, 'view', 'scheduler'),
       },
       {
         to: '/docs',
-        label: 'Docs',
+        label: t('nav.docs', 'Docs'),
         icon: BookOpen,
         visible: true,
       },
     ].filter((item) => item.visible);
-  }, [currentUser]);
+  }, [currentUser, language]);
 
   const searchResults = useMemo(() => {
     if (!currentUser || !searchQuery.trim()) {
@@ -324,8 +416,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return searchService.search(currentUser, searchQuery);
   }, [currentUser, searchQuery, dataVersion]);
 
-  const breadcrumbs = useMemo(() => buildBreadcrumbs(location.pathname), [location.pathname]);
+  const breadcrumbs = useMemo(() => buildBreadcrumbs(location.pathname, t), [location.pathname, language]);
   const showGlobalSearch = Boolean(currentUser && can(currentUser, 'view', 'building'));
+
+  const aiStatusPill = useMemo(() => {
+    if (!currentUser || (currentUser.role !== 'AGENCY_ADMIN' && currentUser.role !== 'SUPER_ADMIN')) {
+      return null;
+    }
+    const aiSettings = currentUser.role === 'SUPER_ADMIN' ? null : aiService.getOrgSettings(currentUser);
+    const health = aiService.getCachedHealth();
+    if (aiSettings && (aiSettings.killSwitch || !aiSettings.enabled)) {
+      return { label: t('ai.statusDisabled', 'AI: Disabled'), tone: 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300' };
+    }
+    if (health.configured && health.reachable) {
+      return { label: t('ai.statusLive', 'AI: Gemini Live'), tone: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' };
+    }
+    return { label: t('ai.statusRules', 'AI: Rules Fallback'), tone: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200' };
+  }, [currentUser, dataVersion, language]);
 
   const mobilePrimaryTabs = navItems.slice(0, 4);
   const homePath = currentUser ? getDefaultRouteForRole(currentUser.role) : '/login';
@@ -334,7 +441,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
       <aside
-        className={`no-print hidden lg:flex flex-col shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 transition-all duration-200 ${
+        className={`no-print hidden lg:flex flex-col shrink-0 border-e border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 transition-all duration-200 ${
           sidebarCollapsed ? 'w-[72px]' : 'w-64'
         }`}
       >
@@ -367,9 +474,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             {sidebarCollapsed ? (
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-4 h-4 rtl:rotate-180" />
             ) : (
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="w-4 h-4 rtl:rotate-180" />
             )}
           </button>
         </div>
@@ -421,8 +528,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               }}
               className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-red-600 dark:hover:text-red-400 transition-colors"
             >
-              <LogOut className="w-4 h-4 shrink-0" />
-              {!sidebarCollapsed && <span>Sign out</span>}
+              <LogOut className="w-4 h-4 shrink-0 rtl:rotate-180" />
+              {!sidebarCollapsed && <span>{t('shell.signOut', 'Sign out')}</span>}
             </button>
           </div>
         )}
@@ -437,7 +544,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="lg:hidden p-2 -ms-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -467,10 +574,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </nav>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            {aiStatusPill && (
+              <Link
+                to="/settings/ai"
+                className={`hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold ${aiStatusPill.tone}`}
+                title={t('nav.aiSettings', 'AI Settings')}
+              >
+                <Bot className="w-3.5 h-3.5" />
+                {aiStatusPill.label}
+              </Link>
+            )}
+
             {showGlobalSearch && (
-              <div ref={searchContainerRef} className="relative hidden sm:block w-56 md:w-72">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <div ref={searchContainerRef} className="relative hidden sm:block w-52 md:w-64">
+                <Search className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
                   value={searchQuery}
@@ -479,24 +597,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     setSearchQuery(e.target.value);
                     setSearchOpen(true);
                   }}
-                  placeholder="Search buildings & units..."
+                  placeholder={t('shell.searchPlaceholder', 'Search buildings & units...')}
                   aria-label="Global search for buildings and units"
-                  className="w-full pl-9 pr-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 brand-ring"
+                  className="w-full ps-9 pe-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 brand-ring"
                 />
 
                 {searchOpen && searchQuery.trim().length > 0 && (
-                  <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden z-40">
+                  <div className="absolute end-0 mt-2 w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden z-40">
                     {searchResults.buildings.length === 0 &&
                     searchResults.units.length === 0 ? (
                       <div className="p-4 text-sm text-slate-500 dark:text-slate-400">
-                        No buildings or units match &ldquo;{searchQuery}&rdquo;.
+                        {t('shell.noSearchResults', 'No buildings or units match')} &ldquo;{searchQuery}&rdquo;.
                       </div>
                     ) : (
                       <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
                         {searchResults.buildings.length > 0 && (
                           <div className="p-2">
                             <p className="px-2 py-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                              Buildings
+                              {t('shell.buildings', 'Buildings')}
                             </p>
                             {searchResults.buildings.map((b) => (
                               <button
@@ -507,7 +625,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                   setSearchQuery('');
                                   navigate(`/buildings/${b.id}`);
                                 }}
-                                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2"
+                                className="w-full text-start px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2"
                               >
                                 <span className="text-sm font-medium truncate">{b.name}</span>
                                 <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
@@ -520,7 +638,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         {searchResults.units.length > 0 && (
                           <div className="p-2">
                             <p className="px-2 py-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                              Units
+                              {t('shell.units', 'Units')}
                             </p>
                             {searchResults.units.map(({ unit, buildingName }) => (
                               <button
@@ -531,10 +649,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                   setSearchQuery('');
                                   navigate(`/units/${unit.id}`);
                                 }}
-                                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2"
+                                className="w-full text-start px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2"
                               >
                                 <span className="text-sm font-medium truncate">
-                                  Unit {unit.unitNumber}
+                                  Unit <bdi dir="ltr">{unit.unitNumber}</bdi>
                                 </span>
                                 <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
                                   {buildingName}
@@ -550,30 +668,59 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             )}
 
+            <button
+              type="button"
+              onClick={() => setLanguage(language === 'ar' ? 'en' : 'ar')}
+              aria-label={language === 'ar' ? 'Switch to English' : 'التبديل إلى العربية'}
+              title={language === 'ar' ? 'Switch to English' : 'التبديل إلى العربية'}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <Languages className="w-3.5 h-3.5" />
+              <span>{language === 'ar' ? 'EN' : 'العربية'}</span>
+            </button>
+
+            {language === 'ar' && (
+              <button
+                type="button"
+                onClick={() => setArabicIndicDigits(!useArabicIndicDigits)}
+                aria-label={t('shell.arabicDigits', 'Arabic-Indic numerals')}
+                title={t('shell.arabicDigits', 'Arabic-Indic numerals')}
+                className={`px-2 py-1.5 rounded-lg border text-xs font-semibold ${
+                  useArabicIndicDigits
+                    ? 'brand-soft-bg brand-text brand-border'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                ١٢٣
+              </button>
+            )}
+
             {currentUser && currentUser.role !== 'SUPER_ADMIN' && (
               <div ref={notificationContainerRef} className="relative">
                 <button
                   type="button"
                   onClick={() => setNotificationsOpen((prev) => !prev)}
-                  aria-label="Notifications"
+                  aria-label={t('shell.notifications', 'Notifications')}
                   aria-expanded={notificationsOpen}
                   className="relative p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   <Bell className="w-4 h-4" />
                   {unreadCount > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                    <span className="absolute -top-1 -end-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                       {unreadCount > 99 ? '99+' : unreadCount}
                     </span>
                   )}
                 </button>
 
                 {notificationsOpen && (
-                  <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden z-40">
+                  <div className="absolute end-0 mt-2 w-80 sm:w-96 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden z-40">
                     <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
                       <div>
-                        <p className="text-sm font-display font-semibold">Notifications</p>
+                        <p className="text-sm font-display font-semibold">
+                          {t('shell.notifications', 'Notifications')}
+                        </p>
                         <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                          {unreadCount} unread
+                          {unreadCount} {t('shell.unread', 'unread')}
                         </p>
                       </div>
                       {unreadCount > 0 && (
@@ -586,14 +733,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           className="inline-flex items-center gap-1 text-xs font-medium brand-text hover:underline"
                         >
                           <CheckCheck className="w-3.5 h-3.5" />
-                          Mark all read
+                          {t('shell.markAllRead', 'Mark all read')}
                         </button>
                       )}
                     </div>
 
                     {notifications.length === 0 ? (
                       <div className="p-6 text-center text-sm text-slate-500 dark:text-slate-400">
-                        You are all caught up.
+                        {t('shell.caughtUp', 'You are all caught up.')}
                       </div>
                     ) : (
                       <ul className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
@@ -609,7 +756,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                 setNotificationsOpen(false);
                                 navigate(ntf.link);
                               }}
-                              className={`w-full text-left px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors flex items-start gap-2.5 ${
+                              className={`w-full text-start px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors flex items-start gap-2.5 ${
                                 !ntf.read ? 'bg-slate-50/80 dark:bg-slate-800/40' : ''
                               }`}
                             >
@@ -626,7 +773,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                   {ntf.body}
                                 </p>
                                 <p className="text-[11px] text-slate-400 mt-1 tabular-nums">
-                                  {new Date(ntf.createdAt).toLocaleString()}
+                                  <bdi dir="ltr">{new Date(ntf.createdAt).toLocaleString()}</bdi>
                                 </p>
                               </div>
                             </button>
@@ -688,7 +835,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           className="flex flex-col items-center justify-center gap-0.5 px-2 py-1 rounded-md min-w-[60px] text-[11px] font-medium text-slate-500 dark:text-slate-400"
         >
           <Menu className="w-4 h-4" />
-          <span>More</span>
+          <span>{t('shell.more', 'More')}</span>
         </button>
       </nav>
 
@@ -702,7 +849,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             }
           }}
         >
-          <div className="w-72 max-w-[85vw] bg-white dark:bg-slate-900 h-full flex flex-col border-r border-slate-200 dark:border-slate-800">
+          <div className="w-72 max-w-[85vw] bg-white dark:bg-slate-900 h-full flex flex-col border-e border-slate-200 dark:border-slate-800">
             <div className="h-16 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
               <span className="font-display font-bold text-base truncate">
                 {currentOrganization?.name || 'RentFlow'}
@@ -752,8 +899,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   }}
                   className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
                 >
-                  <LogOut className="w-4 h-4" />
-                  Sign out
+                  <LogOut className="w-4 h-4 rtl:rotate-180" />
+                  {t('shell.signOut', 'Sign out')}
                 </button>
               </div>
             )}
